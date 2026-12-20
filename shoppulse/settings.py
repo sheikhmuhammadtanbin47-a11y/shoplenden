@@ -103,3 +103,16 @@ EMAIL_HOST_PASSWORD = "".join(
 DEFAULT_FROM_EMAIL = os.environ.get(
     "DEFAULT_FROM_EMAIL", EMAIL_HOST_USER).strip()
 EMAIL_TIMEOUT = 10
+
+# ---- AI assistant (shopkeeper chatbot). Free multi-provider chain:
+# Gemini -> Groq -> OpenRouter -> Mistral. Set keys in Render
+# Environment only, never in code/GitHub/chat. Any subset works;
+# with no key the bot answers from live shop data with rules.
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "")
+GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "")
+GROQ_MODEL = os.environ.get("GROQ_MODEL", "")
+OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY", "")
+OPENROUTER_MODEL = os.environ.get("OPENROUTER_MODEL", "")
+MISTRAL_API_KEY = os.environ.get("MISTRAL_API_KEY", "")
+MISTRAL_MODEL = os.environ.get("MISTRAL_MODEL", "")
