@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: shoppulse
+    env: python
+    plan: free
+    buildCommand: pip install -r requirements.txt && python manage.py collectstatic --noinput && python manage.py migrate && python manage.py seed_demo
+    startCommand: gunicorn shoppulse.wsgi:application --bind 0.0.0.0:$PORT --workers 1 --threads 4 --timeout 120
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.3"
+      - key: DEBUG
+        value: "False"
+      - key: SECRET_KEY
+        generateValue: true
+      # Set these yourself in the Render dashboard (never in code/GitHub):
+      # DATABASE_URL (Neon Postgres), DEMO_PASSWORD (demo login password, never share),
+      # SHOP_GMAIL (shopkeeper Gmail), and for sending Gmail summaries:
+      # EMAIL_HOST=smtp.gmail.com, EMAIL_PORT=587, EMAIL_USE_TLS=True,
+      # EMAIL_HOST_USER=<shop gmail>, EMAIL_HOST_PASSWORD=<Gmail App Password>
