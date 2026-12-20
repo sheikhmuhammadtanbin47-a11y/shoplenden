@@ -23,7 +23,9 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
-from .emails import queue_summary, send_pending, smtp_configured
+from .ai import answer_question
+from .emails import (email_configured, queue_daily_summaries,
+                     queue_summary, send_pending)
 from .models import EmailSummary, LedgerEntry, Shop
 
 User = get_user_model()
@@ -95,8 +97,12 @@ def _customer_rows(user, query=""):
             and oldest_unpaid.created_at < cutoff)
         age_days = (timezone.now() - oldest_unpaid.created_at).days \
             if oldest_unpaid else 0
+        # Overdue = oldest unpaid baki older than 30 days (any
+        # amount, amber highlight); alarm adds the >৳1000 rule (red).
+        overdue = bool(oldest_unpaid
+                       and oldest_unpaid.created_at < cutoff)
         rows.append({"customer": customer, **totals,
-                     "overdue": alarm, "alarm": alarm,
+                     "overdue": overdue, "alarm": alarm,
                      "oldest_unpaid_at": oldest_unpaid.created_at
                      if oldest_unpaid else None,
                      "alarm_age_days": age_days})
@@ -138,7 +144,11 @@ def _write_entry(request, customer, kind, amount, item="", note="",
     else:
         entry, created = LedgerEntry.objects.create(**defaults), True
     if created:
-        queue_summary(customer, entry)
+        # Mail goes by itself when the shopkeeper presses Total /
+        # writes payment or return — no separate email sending.
+        # Older queued mails auto-retry on this write too.
+        summary = queue_summary(customer, entry)
+        send_pending(shop=customer.shop, exclude_id=summary.pk)
     return entry, created
 
 
@@ -308,8 +318,20 @@ def dashboard(request):
         return redirect("my_account")
     shop = request.user.shop
     today = timezone.localdate()
+    # ---- Automation, no manual steps: opening the dashboard
+    # retries waiting proof emails by itself, and on a new day it
+    # queues+sends each customer's daily summary automatically
+    # (once per day per customer, deduped in queue_daily_summaries).
+    if email_configured():
+        send_pending(limit=20, shop=shop)
+    if request.session.get("daily_summary_date") != today.isoformat():
+        request.session["daily_summary_date"] = today.isoformat()
+        queue_daily_summaries(shop=shop)
     entries = LedgerEntry.objects.filter(shop=shop)
     rows = _customer_rows(request.user)
+    # Needs-attention first: alarm, then overdue, then biggest due.
+    rows.sort(key=lambda r: (not r["alarm"], not r["overdue"],
+                             -r["due"]))
     total_due = sum((r["due"] for r in rows), Decimal("0"))
     total_pending = sum((r["pending_due"] for r in rows), Decimal("0"))
     not_accepted = LedgerEntry.objects.filter(
@@ -327,6 +349,21 @@ def dashboard(request):
     today_returned = entries.filter(
         kind=LedgerEntry.Kind.RETURN,
         created_at__date=today).aggregate(s=Sum("amount"))["s"] or Decimal("0")
+    # Auto reminder list: who still has to Accept, grouped by
+    # customer, oldest first — shopkeeper just reads and reminds.
+    reminder_map = {}
+    for entry in LedgerEntry.objects.filter(
+            shop=shop, status=LedgerEntry.Status.PENDING) \
+            .select_related("customer").order_by("created_at", "id"):
+        group = reminder_map.setdefault(entry.customer_id, {
+            "customer": entry.customer, "count": 0,
+            "amount": Decimal("0"), "oldest": entry.created_at})
+        group["count"] += 1
+        group["amount"] += entry.signed_amount
+    reminder_rows = sorted(reminder_map.values(),
+                           key=lambda g: g["oldest"])
+    for group in reminder_rows:
+        group["waiting_days"] = (timezone.now() - group["oldest"]).days
     query = request.GET.get("q", "").strip()
     search_rows = _customer_rows(request.user, query) if query else []
     pending_emails = EmailSummary.objects.filter(
@@ -342,7 +379,12 @@ def dashboard(request):
         "total_due": total_due,
         "total_pending": total_pending,
         "not_accepted": not_accepted,
+        "reminder_rows": reminder_rows,
         "disputed_entries": disputed,
+        "disputed_count": entries.filter(
+            status=LedgerEntry.Status.DISPUTED).count(),
+        "not_accepted_count": entries.filter(
+            status=LedgerEntry.Status.PENDING).count(),
         "today_collection": today_collection,
         "today_baki": today_baki, "today_returned": today_returned,
         "customer_count": len(rows),
@@ -350,7 +392,7 @@ def dashboard(request):
         "alarm_rows": [r for r in rows if r["alarm"]],
         "recent": entries.select_related("customer")[:10],
         "pending_emails": pending_emails,
-        "smtp_configured": smtp_configured(),
+        "email_configured": email_configured(),
     })
 
 
@@ -376,33 +418,6 @@ def update_shop_email(request):
     messages.success(request, "Shop Gmail saved." +
                      (f" {sent} queued summar"
                       f"{'y' if sent == 1 else 'ies'} sent." if sent else ""))
-    return redirect("dashboard")
-
-
-@login_required
-@require_POST
-def send_pending_emails(request):
-    """Shopkeeper button: retry this shop's queued proof emails now
-    and report sent/failed with the last error reason."""
-    if not request.user.is_shop_side:
-        return redirect("my_account")
-    sent, attempted = send_pending(shop=request.user.shop)
-    if not attempted:
-        messages.success(request, "No pending emails to send.")
-    elif sent == attempted:
-        messages.success(
-            request, f"{sent} pending email(s) sent to customer Gmail.")
-    else:
-        last = EmailSummary.objects.filter(
-            shop=request.user.shop,
-            status__in=[EmailSummary.Status.PENDING,
-                        EmailSummary.Status.FAILED]).order_by(
-                            "-created_at", "-id").first()
-        reason = last.error if last and last.error else "unknown error"
-        messages.error(
-            request,
-            f"{sent}/{attempted} pending email(s) sent. "
-            f"Last error: {reason}")
     return redirect("dashboard")
 
 
@@ -443,8 +458,21 @@ def customers(request):
                 f"their mobile number and set their own password.")
             return redirect("customer_detail", pk=customer.pk)
     query = request.GET.get("q", "").strip()
+    rows = _customer_rows(request.user, query)
+    rows.sort(key=lambda r: (not r["alarm"], not r["overdue"],
+                             -r["due"]))
     return render(request, "customers.html", {
-        "rows": _customer_rows(request.user, query), "query": query})
+        "rows": rows, "query": query,
+        # Auto totals for the listed customers.
+        "totals": {
+            "due": sum((r["due"] for r in rows), Decimal("0")),
+            "total_baki": sum((r["total_baki"] for r in rows),
+                              Decimal("0")),
+            "total_paid": sum((r["total_paid"] for r in rows),
+                              Decimal("0")),
+            "pending_due": sum((r["pending_due"] for r in rows),
+                               Decimal("0")),
+        }})
 
 
 @login_required
@@ -514,8 +542,8 @@ def customer_detail(request, pk):
                 request,
                 f"{label} ৳{amount} written — Pending customer Accept. "
                 f"Confirmed due: ৳{totals['due']}, pending: "
-                f"৳{totals['pending_due']}. Proof email queued to "
-                f"customer Gmail.")
+                f"৳{totals['pending_due']}. Proof email goes to "
+                f"customer Gmail automatically.")
         return redirect("customer_detail", pk=customer.pk)
     history = _history(customer)
     return render(request, "customer_detail.html", {
@@ -552,6 +580,104 @@ def add_staff(request):
     return redirect("dashboard")
 
 
+# ---------------------------------------------------------------- AI bot
+
+def _entry_row(entry):
+    return {
+        "customer": entry.customer.first_name,
+        "mobile": entry.customer.mobile,
+        "kind": entry.get_kind_display(),
+        "item": entry.item, "amount": entry.amount,
+        "status": entry.get_status_display(),
+        "when": timezone.localtime(entry.created_at).strftime(
+            "%d %b %Y, %I:%M %p"),
+    }
+
+
+def _shop_ai_data(user):
+    """Live data for the AI bot — THIS shop only (isolation)."""
+    shop = user.shop
+    today = timezone.localdate()
+    entries = LedgerEntry.objects.filter(shop=shop)
+    rows = _customer_rows(user)
+
+    def today_sum(kind):
+        return entries.filter(kind=kind, created_at__date=today) \
+            .aggregate(s=Sum("amount"))["s"] or Decimal("0")
+
+    def entry_list(status):
+        return [_entry_row(e) for e in entries.filter(status=status)
+                .select_related("customer")[:50]]
+
+    return {
+        "shop_name": shop.name,
+        "date": today.strftime("%d %b %Y"),
+        "customer_count": len(rows),
+        "total_due": sum((r["due"] for r in rows), Decimal("0")),
+        "total_pending": sum((r["pending_due"] for r in rows),
+                              Decimal("0")),
+        "today": {
+            "collection": today_sum(LedgerEntry.Kind.PAYMENT),
+            "baki": today_sum(LedgerEntry.Kind.BAKI),
+            "returned": today_sum(LedgerEntry.Kind.RETURN),
+        },
+        "customers": [{
+            "name": r["customer"].first_name,
+            "mobile": r["customer"].mobile,
+            "due": r["due"], "total_baki": r["total_baki"],
+            "total_paid": r["total_paid"],
+            "total_returned": r["total_returned"],
+            "pending_due": r["pending_due"],
+            "not_accepted_count": r["not_accepted_count"],
+            "disputed_count": r["disputed_count"],
+            "alarm": r["alarm"], "alarm_age_days": r["alarm_age_days"],
+            "oldest_unpaid_at": r["oldest_unpaid_at"].strftime(
+                "%d %b %Y") if r["oldest_unpaid_at"] else "",
+        } for r in rows],
+        "alarm": [{
+            "name": r["customer"].first_name,
+            "mobile": r["customer"].mobile, "due": r["due"],
+            "alarm_age_days": r["alarm_age_days"],
+            "oldest_unpaid_at": r["oldest_unpaid_at"].strftime(
+                "%d %b %Y") if r["oldest_unpaid_at"] else "",
+        } for r in rows if r["alarm"]],
+        "not_accepted": entry_list(LedgerEntry.Status.PENDING),
+        "disputed": entry_list(LedgerEntry.Status.DISPUTED),
+        "recent": [_entry_row(e) for e in
+                   entries.select_related("customer")[:50]],
+    }
+
+
+@login_required
+def ai_bot(request):
+    """Shopkeeper AI assistant: ask anything shop-related, get
+    separate lists from live data (no searching around)."""
+    if not request.user.is_shop_side:
+        return redirect("my_account")
+    if request.method == "POST":
+        if request.POST.get("action") == "clear":
+            request.session.pop("shop_ai_history", None)
+            return redirect("ai_bot")
+        question = request.POST.get("question", "").strip()
+        if question:
+            history = request.session.get("shop_ai_history", [])
+            answer = answer_question(
+                question, _shop_ai_data(request.user),
+                history=history,
+                show_diagnostics=(
+                    request.user.role == User.Role.OWNER))
+            history = (history + [
+                {"role": "user", "text": question},
+                {"role": "assistant", "text": answer},
+            ])[-12:]
+            request.session["shop_ai_history"] = history
+        return redirect("ai_bot")
+    return render(request, "ai_bot.html", {
+        "history": request.session.get("shop_ai_history", []),
+        "shop": request.user.shop,
+    })
+
+
 # ---------------------------------------------------------------- customer
 
 @login_required
@@ -577,6 +703,21 @@ def entry_accept(request, pk):
     entry.status_at = timezone.now()
     entry.save(update_fields=["status", "status_at"])
     messages.success(request, "Accepted. Thank you — entry is final.")
+    return redirect("my_account")
+
+
+@login_required
+@require_POST
+def entry_accept_all(request):
+    """Customer one-tap Accept all pending entries at once."""
+    pending = request.user.ledger_entries.filter(
+        status=LedgerEntry.Status.PENDING)
+    count = pending.update(status=LedgerEntry.Status.ACCEPTED,
+                           status_at=timezone.now())
+    messages.success(
+        request, f"Accepted {count} entr"
+                 f"{'y' if count == 1 else 'ies'}. Thank you — "
+                 f"everything is final now.")
     return redirect("my_account")
 
 

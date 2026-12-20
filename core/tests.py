@@ -160,7 +160,7 @@ class EmailSendTests(ShopPulseBase):
         self.assertEqual(summary.status, EmailSummary.Status.SENT)
         self.assertIsNotNone(summary.sent_at)
 
-    def test_smtp_failure_surfaces_redacted_error_and_retry_button(self):
+    def test_smtp_failure_redacted_then_auto_retry_on_dashboard(self):
         self.client.force_login(self.owner)
         secret = "abcdefghijklmnop"
         failure = smtplib.SMTPAuthenticationError(
@@ -179,19 +179,18 @@ class EmailSendTests(ShopPulseBase):
         self.assertNotIn(secret, summary.error)
         self.assertTrue(any("FAILED" in line for line in logs.output))
         self.assertFalse(any(secret in line for line in logs.output))
+        # No manual send button: opening the dashboard retries the
+        # queue automatically and now succeeds.
         dashboard = self.client.get(reverse("dashboard"))
-        self.assertContains(dashboard, "Send pending emails now")
-        self.assertContains(dashboard, "Last error")
-        self.assertContains(dashboard, "Gmail refused the login")
+        self.assertNotContains(dashboard, "Send pending emails now")
         self.assertNotContains(dashboard, secret)
-        # Button retries this shop's queue and now succeeds.
-        response = self.client.post(
-            reverse("send_pending_emails"), follow=True)
-        self.assertContains(response, "1 pending email(s) sent")
         summary.refresh_from_db()
         self.assertEqual(summary.status, EmailSummary.Status.SENT)
         self.assertEqual(summary.error, "")
-        self.assertEqual(len(mail.outbox), 1)
+        self.assertGreaterEqual(len(mail.outbox), 1)
+        # Manual email endpoint is gone entirely.
+        self.assertEqual(
+            self.client.post("/emails/send-pending/").status_code, 404)
 
     def test_app_password_spaces_stripped_in_settings(self):
         env = dict(os.environ, EMAIL_HOST_PASSWORD="abcd efgh ijkl mnop",
@@ -266,9 +265,20 @@ class BrevoEmailTests(ShopPulseBase):
         self.assertNotIn("brevo-secret-key", summary.error)
         self.assertFalse(any("brevo-secret-key" in line
                              for line in logs.output))
-        dashboard = self.client.get(reverse("dashboard"))
-        self.assertContains(dashboard, "Send pending emails now")
+        # Dashboard auto-retries (still failing here, mocked) and
+        # shows the waiting mail quietly — no manual send button.
+        failure2 = urllib.error.HTTPError(
+            "https://api.brevo.com/v3/smtp/email", 401, "Unauthorized",
+            None, io.BytesIO(b'{"message":"bad key"}'))
+        with mock.patch("core.emails.urllib.request.urlopen",
+                        side_effect=failure2):
+            dashboard = self.client.get(reverse("dashboard"))
+        self.assertNotContains(dashboard, "Send pending emails now")
+        self.assertContains(dashboard, "No need to send separately")
+        self.assertContains(dashboard, "Last error")
         self.assertNotContains(dashboard, "brevo-secret-key")
+        summary.refresh_from_db()
+        self.assertEqual(summary.status, EmailSummary.Status.FAILED)
 
 
 class AccountCreationTests(ShopPulseBase):
@@ -581,7 +591,7 @@ class AntiFraudAcceptDisputeTests(ShopPulseBase):
         self._write_baki()
         self.client.force_login(self.owner)
         response = self.client.get(reverse("dashboard"))
-        self.assertContains(response, "Not accepted yet")
+        self.assertContains(response, "Reminder list")
         self.assertContains(response, "Abdul Karim")
 
     def test_proof_email_content_shop_gmail_items_time(self):
@@ -696,3 +706,286 @@ class ReturnTests(ShopPulseBase):
         self.assertEqual(ret.returned_from, original)
         self.assertEqual(ret.status, LedgerEntry.Status.PENDING)
         self.assertTrue(EmailSummary.objects.filter(entry=ret).exists())
+
+
+NO_AI_KEYS = dict(GEMINI_API_KEY="", GROQ_API_KEY="",
+                  OPENROUTER_API_KEY="", MISTRAL_API_KEY="")
+
+
+@override_settings(**NO_AI_KEYS)
+class AIBotFallbackTests(ShopPulseBase):
+    """No AI key: bot answers separate lists from live shop data."""
+
+    def setUp(self):
+        super().setUp()
+        self._entry(self.customer, LedgerEntry.Kind.BAKI, "1000",
+                    item="Rice")
+        self._entry(self.customer, LedgerEntry.Kind.PAYMENT, "400")
+        # due 600; alarm customer: 1500, 45 days old
+        self.alarm_cust = self._user("01822222222", "Alarm Rahim",
+                                     User.Role.CUSTOMER, self.shop,
+                                     "alarm@gmail.com")
+        self._entry(self.alarm_cust, LedgerEntry.Kind.BAKI, "1500",
+                    days_ago=45, item="Oil")
+        # pending + disputed entries
+        LedgerEntry.objects.create(
+            shop=self.shop, customer=self.customer,
+            kind=LedgerEntry.Kind.BAKI, amount=Decimal("200"),
+            item="Sugar", status=LedgerEntry.Status.PENDING)
+        LedgerEntry.objects.create(
+            shop=self.shop, customer=self.customer,
+            kind=LedgerEntry.Kind.BAKI, amount=Decimal("300"),
+            item="Tea", status=LedgerEntry.Status.DISPUTED)
+        # other shop must never leak into answers
+        self._entry(self.other_customer, LedgerEntry.Kind.BAKI, "9999")
+        self.client.force_login(self.owner)
+
+    def _ask(self, question):
+        response = self.client.post(reverse("ai_bot"),
+                                    {"question": question},
+                                    follow=True)
+        self.assertEqual(response.status_code, 200)
+        return response
+
+    def test_who_owes_banglish_list_isolation(self):
+        response = self._ask("kara baki ache list dao")
+        self.assertContains(response, "যাদের বাকি আছে")
+        self.assertContains(response, "Abdul Karim")
+        self.assertContains(response, "৳600")
+        self.assertContains(response, "Alarm Rahim")
+        self.assertNotContains(response, "Other Cust")
+        self.assertNotContains(response, "9,999")
+
+    def test_alarm_list_bangla(self):
+        response = self._ask("alarm list দাও")
+        self.assertContains(response, "Alarm Rahim")
+        self.assertContains(response, "৳1,500")
+        self.assertNotContains(response, "Abdul Karim (01811111111): ৳600")
+
+    def test_pending_and_disputed_lists(self):
+        response = self._ask("pending list dao, ke accept koreni")
+        self.assertContains(response, "Sugar")
+        response = self._ask("disputed list")
+        self.assertContains(response, "Tea")
+
+    def test_today_collection_english(self):
+        response = self._ask("What is today's collection?")
+        self.assertContains(response, "Collection")
+        self.assertContains(response, "৳400")
+
+    def test_customer_lookup_by_mobile_and_name(self):
+        response = self._ask("01811111111 er baki koto?")
+        self.assertContains(response, "Abdul Karim")
+        self.assertContains(response, "৳600")
+        response = self._ask("Alarm Rahim er hisab dao")
+        self.assertContains(response, "৳1,500")
+
+    def test_chat_ui_input_clears_sticky(self):
+        response = self.client.get(reverse("ai_bot"))
+        self.assertContains(response, "chat-inputbar")
+        self.assertContains(response, 'name="question"')
+        self.assertContains(response, 'value=""')
+        self.assertContains(response, "Who owes?")
+        response = self._ask("kara baki ache")
+        # question bubble shown, input empty again for next question
+        self.assertContains(response, "kara baki ache")
+        self.assertContains(response, 'value=""')
+
+    def test_customer_cannot_use_ai_bot_staff_can(self):
+        self.client.force_login(self.customer)
+        response = self.client.get(reverse("ai_bot"))
+        self.assertRedirects(response, reverse("my_account"))
+        staff = self._user("01700000002", "Staff", User.Role.STAFF,
+                           self.shop, "staff@gmail.com")
+        self.client.force_login(staff)
+        self.assertEqual(self.client.get(
+            reverse("ai_bot")).status_code, 200)
+
+
+class AIBotProviderTests(ShopPulseBase):
+    def setUp(self):
+        super().setUp()
+        self._entry(self.customer, LedgerEntry.Kind.BAKI, "600")
+        self._entry(self.other_customer, LedgerEntry.Kind.BAKI, "9999")
+        self.client.force_login(self.owner)
+
+    def _fake(self, payload):
+        response = mock.MagicMock()
+        response.read.return_value = json.dumps(payload).encode()
+        response.__enter__.return_value = response
+        response.__exit__.return_value = False
+        return response
+
+    @override_settings(GEMINI_API_KEY="gemini-test-key",
+                       GROQ_API_KEY="", OPENROUTER_API_KEY="",
+                       MISTRAL_API_KEY="")
+    def test_gemini_answer_with_live_data_context(self):
+        payload = {"candidates": [{"content": {"parts": [
+            {"text": "Abdul Karim owes ৳600."}]}}]}
+        with mock.patch("core.ai.urllib.request.urlopen",
+                        return_value=self._fake(payload)) as urlopen:
+            response = self.client.post(
+                reverse("ai_bot"),
+                {"question": "who owes baki?"}, follow=True)
+        self.assertContains(response, "Abdul Karim owes ৳600.")
+        request = urlopen.call_args[0][0]
+        self.assertIn("generativelanguage.googleapis.com",
+                      request.full_url)
+        self.assertEqual(request.headers.get("X-goog-api-key"),
+                         "gemini-test-key")
+        sent = json.loads(request.data.decode())
+        prompt = sent["contents"][-1]["parts"][-1]["text"]
+        self.assertIn("Abdul Karim", prompt)
+        self.assertIn("CUSTOMERS WHO OWE", prompt)
+        self.assertNotIn("Other Cust", prompt)
+        self.assertIn("Never invent",
+                      sent["systemInstruction"]["parts"][0]["text"])
+
+    @override_settings(GEMINI_API_KEY="gemini-test-key",
+                       GROQ_API_KEY="groq-test-key",
+                       OPENROUTER_API_KEY="", MISTRAL_API_KEY="")
+    def test_gemini_failure_falls_back_to_groq(self):
+        def http_error():
+            return urllib.error.HTTPError(
+                "https://generativelanguage.googleapis.com", 500,
+                "Server Error", None, io.BytesIO(b'{"error":'
+                                                  b'{"message":"down"}}'))
+        groq_payload = {"choices": [{"message": {
+            "content": "Groq answer: due ৳600."}}]}
+        with mock.patch("core.ai.urllib.request.urlopen",
+                        side_effect=[http_error(), http_error(),
+                                     http_error(),
+                                     self._fake(groq_payload)]):
+            response = self.client.post(
+                reverse("ai_bot"),
+                {"question": "who owes baki?"}, follow=True)
+        self.assertContains(response, "Groq answer: due ৳600.")
+        self.assertNotContains(response, "gemini-test-key")
+        self.assertNotContains(response, "groq-test-key")
+
+
+class AutomationTests(ShopPulseBase):
+    def _pending_summary(self):
+        return EmailSummary.objects.create(
+            shop=self.shop, customer=self.customer,
+            from_email="rahimshop@gmail.com",
+            to_email="karim@gmail.com", subject="proof",
+            body="body", total_baki=Decimal("100"),
+            total_paid=Decimal("0"), due=Decimal("100"),
+            status=EmailSummary.Status.FAILED, error="old error")
+
+    def test_dashboard_quiet_pending_no_manual_button(self):
+        self._pending_summary()
+        self.client.force_login(self.owner)
+        response = self.client.get(reverse("dashboard"))
+        self.assertNotContains(response, "Send pending emails now")
+        self.assertContains(response, "No need to send separately")
+        self.assertContains(response, "Last error")
+
+    @override_settings(
+        BREVO_API_KEY="",
+        EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
+        EMAIL_HOST="smtp.gmail.com",
+        EMAIL_HOST_USER="rahimshop@gmail.com",
+        EMAIL_HOST_PASSWORD="app-password",
+        DEFAULT_FROM_EMAIL="rahimshop@gmail.com")
+    def test_dashboard_load_auto_retries_waiting_email(self):
+        summary = self._pending_summary()
+        self.client.force_login(self.owner)
+        self.client.get(reverse("dashboard"))
+        summary.refresh_from_db()
+        self.assertEqual(summary.status, EmailSummary.Status.SENT)
+        self.assertEqual(len(mail.outbox), 1)
+
+    @override_settings(
+        BREVO_API_KEY="",
+        EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
+        EMAIL_HOST="smtp.gmail.com",
+        EMAIL_HOST_USER="rahimshop@gmail.com",
+        EMAIL_HOST_PASSWORD="app-password",
+        DEFAULT_FROM_EMAIL="rahimshop@gmail.com")
+    def test_write_auto_retries_old_waiting_email(self):
+        summary = self._pending_summary()
+        self.client.force_login(self.owner)
+        self.client.post(
+            reverse("customer_detail", args=[self.customer.pk]),
+            {"kind": "payment", "amount": "60"})
+        summary.refresh_from_db()
+        self.assertEqual(summary.status, EmailSummary.Status.SENT)
+        self.assertEqual(len(mail.outbox), 2)  # old + new proof mail
+
+    def test_dashboard_new_day_daily_summary_once_shop_scoped(self):
+        self._entry(self.customer, LedgerEntry.Kind.BAKI, "500")
+        self._entry(self.other_customer, LedgerEntry.Kind.BAKI, "700")
+        self.client.force_login(self.owner)
+        self.client.get(reverse("dashboard"))
+        daily = EmailSummary.objects.filter(
+            subject__startswith="Daily summary")
+        self.assertEqual(daily.count(), 1)
+        self.assertEqual(daily.first().customer, self.customer)
+        self.client.get(reverse("dashboard"))  # same day: no repeat
+        self.assertEqual(EmailSummary.objects.filter(
+            subject__startswith="Daily summary").count(), 1)
+
+    def test_reminder_grouped_overdue_alarm_highlighting(self):
+        self._entry(self.customer, LedgerEntry.Kind.BAKI, "500",
+                    days_ago=40)  # overdue, not alarm (<=1000)
+        alarm_cust = self._user("01822222222", "Alarm Rahim",
+                                User.Role.CUSTOMER, self.shop,
+                                "alarm@gmail.com")
+        self._entry(alarm_cust, LedgerEntry.Kind.BAKI, "1500",
+                    days_ago=45)
+        LedgerEntry.objects.create(
+            shop=self.shop, customer=self.customer,
+            kind=LedgerEntry.Kind.BAKI, amount=Decimal("200"),
+            item="Sugar", status=LedgerEntry.Status.PENDING,
+            created_at=timezone.now() - timedelta(days=5))
+        self.client.force_login(self.owner)
+        response = self.client.get(reverse("dashboard"))
+        self.assertContains(response, "Reminder list")
+        self.assertContains(response, "row-alarm")
+        self.assertContains(response, "row-overdue")
+        self.assertContains(response, "Overdue 40d")
+        self.assertContains(response, "5 days")
+        self.assertContains(response, "data-quick-search")
+        self.assertContains(response, "data-search-row")
+
+    def test_one_tap_paid_full_and_customers_totals(self):
+        self._entry(self.customer, LedgerEntry.Kind.BAKI, "600")
+        self.client.force_login(self.owner)
+        response = self.client.get(reverse("customers"))
+        self.assertContains(response, "Total due (listed customers)")
+        self.assertContains(response, "Paid full")
+        self.client.post(
+            reverse("customer_detail", args=[self.customer.pk]),
+            {"kind": "payment", "amount": "600"})
+        entry = LedgerEntry.objects.order_by("-id").first()
+        self.assertEqual(entry.kind, LedgerEntry.Kind.PAYMENT)
+        self.assertEqual(entry.amount, Decimal("600"))
+        detail = self.client.get(
+            reverse("customer_detail", args=[self.customer.pk]))
+        self.assertContains(detail, "Paid full ৳600 — one tap")
+
+    def test_customer_reminder_card_and_accept_all(self):
+        self._entry(self.customer, LedgerEntry.Kind.BAKI, "600")
+        for amount in ("100", "200"):
+            LedgerEntry.objects.create(
+                shop=self.shop, customer=self.customer,
+                kind=LedgerEntry.Kind.BAKI, amount=Decimal(amount),
+                status=LedgerEntry.Status.PENDING)
+        other_pending = LedgerEntry.objects.create(
+            shop=self.other_shop, customer=self.other_customer,
+            kind=LedgerEntry.Kind.BAKI, amount=Decimal("50"),
+            status=LedgerEntry.Status.PENDING)
+        self.client.force_login(self.customer)
+        response = self.client.get(reverse("my_account"))
+        self.assertContains(response, "🔔 Reminder")
+        self.assertContains(response, "Accept all (2) — one tap")
+        self.client.post(reverse("entry_accept_all"))
+        self.assertEqual(self.customer.ledger_entries.filter(
+            status=LedgerEntry.Status.PENDING).count(), 0)
+        self.assertEqual(self.customer.ledger_totals()["due"],
+                         Decimal("900"))
+        other_pending.refresh_from_db()
+        self.assertEqual(other_pending.status,
+                         LedgerEntry.Status.PENDING)

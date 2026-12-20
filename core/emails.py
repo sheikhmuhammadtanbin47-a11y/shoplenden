@@ -251,14 +251,18 @@ def try_send(summary):
     return True
 
 
-def send_pending(limit=100, shop=None):
+def send_pending(limit=100, shop=None, exclude_id=None):
     """Retry queued proof emails (optionally one shop only).
-    Returns (sent_count, attempted_count)."""
+    Returns (sent_count, attempted_count). Called automatically on
+    every ledger write/sync — the shopkeeper never sends email
+    separately; Add/Total sends the mail by itself."""
     queued = EmailSummary.objects.filter(
         status__in=[EmailSummary.Status.PENDING,
                     EmailSummary.Status.FAILED])
     if shop is not None:
         queued = queued.filter(shop=shop)
+    if exclude_id is not None:
+        queued = queued.exclude(pk=exclude_id)
     sent = attempted = 0
     for summary in queued.order_by("created_at", "id")[:limit]:
         attempted += 1
@@ -270,21 +274,24 @@ def send_pending(limit=100, shop=None):
     return sent, attempted
 
 
-def queue_daily_summaries():
-    """Daily Gmail info (command: send_email_summaries --daily):
-    customers with activity today or a standing due. Same-day
-    duplicates skipped; without Brevo/SMTP they stay PENDING."""
+def queue_daily_summaries(shop=None):
+    """Daily Gmail info: customers with activity today or a standing
+    due. Same-day duplicates skipped; without Brevo/SMTP they stay
+    PENDING. Runs automatically when the shopkeeper opens the
+    dashboard on a new day (shop-scoped), and from the
+    send_email_summaries --daily command (all shops)."""
     from django.contrib.auth import get_user_model
-    from django.db.models import Q
 
     User = get_user_model()
     today = timezone.localdate()
     queued, seen = 0, set()
-    candidates = list(User.objects.filter(
-        role=User.Role.CUSTOMER,
+    base = User.objects.filter(role=User.Role.CUSTOMER)
+    if shop is not None:
+        base = base.filter(shop=shop)
+    candidates = list(base.filter(
         ledger_entries__created_at__date=today).distinct())
-    candidates += [c for c in User.objects.filter(
-        role=User.Role.CUSTOMER) if c.ledger_totals()["due"] > 0]
+    candidates += [c for c in base if c.ledger_totals()["due"] > 0
+                   or c.ledger_totals()["not_accepted_count"] > 0]
     for customer in candidates:
         if customer.pk in seen:
             continue
