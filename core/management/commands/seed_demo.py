@@ -15,7 +15,7 @@ from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand
 from django.utils import timezone
 
-from core.models import LedgerEntry, Shop
+from core.models import LedgerEntry, Shop, ShopMembership
 
 logger = logging.getLogger(__name__)
 User = get_user_model()
@@ -87,6 +87,11 @@ class Command(BaseCommand):
         cust3 = make_user("01833333333", "Jamal Hossain",
                           User.Role.CUSTOMER, shop,
                           email="demo.customer3@example.com")
+        for cust in (cust1, cust2, cust3):
+            ShopMembership.objects.get_or_create(
+                customer=cust, shop=shop)
+        shop.ensure_referral_code()
+        other.ensure_referral_code()
 
         if not LedgerEntry.objects.filter(shop=shop).exists():
             now = timezone.now()
