@@ -78,8 +78,20 @@ STORAGES = {
         "BACKEND": "whitenoise.storage.CompressedStaticFilesStorage"},
 }
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
-SESSION_COOKIE_AGE = 60 * 60 * 72  # rolling 72-hour sessions
-SESSION_SAVE_EVERY_REQUEST = True
+# Shopkeeper/customer must NOT be logged out automatically.
+# 90-day rolling session: every visit extends it another 90 days,
+# closing the browser/app does not log out. Only tapping Log out
+# (or 90 days without opening the app) ends the session.
+SESSION_COOKIE_AGE = 60 * 60 * 24 * 90  # 90 days
+SESSION_SAVE_EVERY_REQUEST = True  # rolling: extend on every request
+SESSION_EXPIRE_AT_BROWSER_CLOSE = False
+SESSION_COOKIE_HTTPONLY = True
+SESSION_COOKIE_SAMESITE = "Lax"
+# Render serves HTTPS; secure cookies there, plain locally for dev.
+SESSION_COOKIE_SECURE = not DEBUG
+CSRF_COOKIE_SECURE = not DEBUG
+CSRF_COOKIE_SAMESITE = "Lax"
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
 # ---- Proof-email sending. Set in Render Environment only, never
 # in code/GitHub/chat. Preferred on Render free (outgoing SMTP is
