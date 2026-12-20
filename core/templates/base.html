@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}ShopPulse{% endblock %}</title>
+<link rel="manifest" href="/manifest.json">
+<link rel="icon" href="/static/core/icon.svg">
+<meta name="theme-color" content="#0f172a">
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:#0f172a;color:#e2e8f0}
+a{color:#38bdf8;text-decoration:none}
+.top{background:#111c33;padding:12px 16px;display:flex;gap:16px;align-items:center;flex-wrap:wrap;border-bottom:1px solid #1e293b}
+.top .brand{font-weight:800;font-size:20px;color:#fff}
+.top nav{display:flex;gap:14px;flex-wrap:wrap}
+.wrap{max-width:960px;margin:0 auto;padding:16px}
+.card{background:#16213a;border:1px solid #1e293b;border-radius:14px;padding:16px;margin:14px 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}
+.big{font-size:30px;font-weight:800;color:#f59e0b}
+.muted{color:#94a3b8}.due{color:#f87171;font-weight:700}.paid{color:#4ade80;font-weight:700}
+table{width:100%;border-collapse:collapse}th,td{padding:9px 8px;border-bottom:1px solid #1e293b;text-align:left}
+input,select,textarea{width:100%;padding:11px;border-radius:10px;border:1px solid #334155;background:#0b1224;color:#e2e8f0;margin:6px 0 12px;font-size:16px}
+button,.btn{display:inline-block;background:#f59e0b;color:#111827;border:0;border-radius:10px;padding:11px 18px;font-weight:700;cursor:pointer;font-size:16px}
+.btn-green{background:#22c55e}.btn-ghost{background:#1e293b;color:#e2e8f0}
+.msg{padding:12px 16px;border-radius:10px;margin:10px 0;background:#14532d}
+.msg.error{background:#7f1d1d}
+#netbar{display:none;padding:10px 16px;text-align:center;font-weight:700}
+#netbar.offline{display:block;background:#b45309;color:#fff}
+#netbar.pending{display:block;background:#1d4ed8;color:#fff}
+label{font-size:14px;color:#cbd5e1}
+.returned{text-decoration:line-through;opacity:.65}
+.badge{display:inline-block;padding:2px 8px;border-radius:999px;background:#7c2d12;color:#fed7aa;font-size:12px;font-weight:700}
+.badge-ret{background:#14532d;color:#bbf7d0}
+</style>
+</head>
+<body>
+<div id="netbar"></div>
+<div id="installbar" style="display:none;padding:10px 16px;text-align:center;background:#14532d">
+  📲 Install ShopPulse app on this phone for full offline use.
+  <button id="installbtn" style="margin-left:8px">Install app</button>
+</div>
+<div id="syncinfo" class="muted" style="text-align:center;font-size:13px;padding:4px"></div>
+<header class="top">
+  <span class="brand">🛒 ShopPulse</span>
+  {% if user.is_authenticated %}
+  <nav>
+    {% if user.is_shop_side %}
+    <a href="{% url 'dashboard' %}">Dashboard</a>
+    <a href="{% url 'customers' %}">Customers</a>
+    {% else %}
+    <a href="{% url 'my_account' %}">My Account</a>
+    {% endif %}
+    <span class="muted">{{ user.first_name|default:user.username }}{% if user.shop %} · {{ user.shop.name }}{% endif %}</span>
+    <a href="{% url 'logout' %}">Log out</a>
+  </nav>
+  {% endif %}
+</header>
+<main class="wrap">
+  {% for message in messages %}
+  <div class="msg {% if message.tags == 'error' %}error{% endif %}">{{ message }}</div>
+  {% endfor %}
+  {% block content %}{% endblock %}
+</main>
+<script>
+// ---- ShopPulse offline-first: everything works without MB after the
+// first load. Entries/customers made offline queue on this phone and
+// sync instantly when internet returns (UUID dedupe on the server).
+const QUEUE_KEY = 'shoppulse_queue_v2';
+const SNAP_KEY = 'shoppulse_snapshot_v1';
+const loadQueue = () => {
+  try { const q = JSON.parse(localStorage.getItem(QUEUE_KEY) || '{}');
+        return {customers: q.customers || [], entries: q.entries || []}; }
+  catch (e) { return {customers: [], entries: []}; }
+};
+const saveQueue = q => localStorage.setItem(QUEUE_KEY, JSON.stringify(q));
+const pendingCount = () => { const q = loadQueue();
+  return q.customers.length + q.entries.length; };
+const newUuid = () => crypto.randomUUID ? crypto.randomUUID() :
+  'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
+    const r = Math.random() * 16 | 0;
+    return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16); });
+function csrfToken() {
+  const m = document.cookie.match(/csrftoken=([^;]+)/);
+  return m ? m[1] : '';
+}
+function updateNetbar() {
+  const bar = document.getElementById('netbar');
+  const pending = pendingCount();
+  if (!navigator.onLine) {
+    bar.className = 'offline';
+    bar.textContent = '📴 Offline mode — everything still works. ' +
+      'Data is saved on this phone' +
+      (pending ? ` (${pending} waiting to sync)` : '') + '.';
+  } else if (pending) {
+    bar.className = 'pending';
+    bar.textContent = `⏳ Online — syncing ${pending} offline item(s) now…`;
+  } else {
+    bar.className = ''; bar.textContent = '';
+  }
+  const snap = JSON.parse(localStorage.getItem(SNAP_KEY) || 'null');
+  const info = document.getElementById('syncinfo');
+  if (info) info.textContent = snap ?
+    `Last synced: ${new Date(snap.synced_at).toLocaleString()}` +
+    (navigator.onLine ? '' : ' (showing saved data)') : '';
+}
+async function refreshSnapshot() {
+  if (!navigator.onLine || !document.querySelector('nav')) return;
+  try {
+    const res = await fetch('/api/snapshot/');
+    if (res.ok) localStorage.setItem(SNAP_KEY, JSON.stringify(await res.json()));
+  } catch (e) {}
+  updateNetbar();
+}
+async function syncQueue() {
+  const queue = loadQueue();
+  if (!pendingCount() || !navigator.onLine) { updateNetbar(); return; }
+  updateNetbar();
+  try {
+    const res = await fetch('/api/sync/', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json',
+                'X-CSRFToken': csrfToken()},
+      body: JSON.stringify(queue),
+    });
+    if (!res.ok) throw new Error('sync failed');
+    const data = await res.json();
+    const done = new Set([...(data.accepted || []),
+                          ...(data.duplicates || []),
+                          ...(data.rejected || [])]);
+    saveQueue({
+      customers: queue.customers.filter(c => !done.has(c.client_uuid)),
+      entries: queue.entries.filter(e => !done.has(e.client_uuid)),
+    });
+    await refreshSnapshot();
+    if (data.accepted && data.accepted.length) location.reload();
+  } catch (e) { /* still offline; keep queue */ }
+  updateNetbar();
+}
+// Baki / payment forms: queue when offline.
+document.querySelectorAll('form[data-offline-form]').forEach(form => {
+  form.addEventListener('submit', ev => {
+    if (navigator.onLine) return;
+    ev.preventDefault();
+    const fd = new FormData(form);
+    const queue = loadQueue();
+    const names = fd.getAll('item_name'), amounts = fd.getAll('item_amount');
+    const items = names.map((n, i) => ({item: n, amount: amounts[i]}))
+      .filter(x => x.item || x.amount);
+    const total = items.reduce((s, x) => s + (parseFloat(x.amount) || 0), 0);
+    queue.entries.push({
+      client_uuid: newUuid(), customer_id: form.dataset.customerId,
+      kind: fd.get('kind'),
+      amount: items.length ? total : fd.get('amount'),
+      items: items.length ? items : undefined,
+      item: items.map(x => `${x.item} — ৳${x.amount}`).join('; '),
+      note: fd.get('note') || '',
+      returned_from_id: fd.get('returned_from') || undefined,
+      created_at: new Date().toISOString(),
+    });
+    saveQueue(queue); form.reset(); updateNetbar();
+    alert('Saved offline on this phone. It will sync automatically ' +
+          'the moment internet comes back.');
+  });
+});
+// Add-customer form: queue when offline (customer can be given baki
+// after sync; their login works once synced).
+document.querySelectorAll('form[data-offline-customer]').forEach(form => {
+  form.addEventListener('submit', ev => {
+    if (navigator.onLine) return;
+    ev.preventDefault();
+    const fd = new FormData(form);
+    const queue = loadQueue();
+    queue.customers.push({
+      client_uuid: newUuid(), name: fd.get('name'),
+      mobile: fd.get('mobile'), email: fd.get('email') || '',
+    });
+    saveQueue(queue); form.reset(); updateNetbar();
+    alert('Customer saved offline on this phone. Their ID will be ' +
+          'created automatically when internet comes back.');
+  });
+});
+// ---- Add-items rows: live Total while the shopkeeper writes items.
+document.querySelectorAll('.add-item-row').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const rows = btn.closest('form').querySelector('.item-rows');
+    const row = rows.querySelector('.item-row').cloneNode(true);
+    row.querySelectorAll('input').forEach(i => i.value = '');
+    rows.appendChild(row);
+  });
+});
+document.addEventListener('input', ev => {
+  if (!ev.target.matches('[name=item_amount]')) return;
+  const form = ev.target.closest('form');
+  const total = [...form.querySelectorAll('[name=item_amount]')]
+    .reduce((s, i) => s + (parseFloat(i.value) || 0), 0);
+  const el = form.querySelector('.items-total');
+  if (el) el.textContent = total;
+});
+// ---- Instant updates: poll every 5 seconds, update numbers in place;
+// reload history automatically when a new entry appears (unless the
+// shopkeeper is typing in a form right now).
+let lastEntryId = null;
+async function pollLive() {
+  if (!navigator.onLine || !document.querySelector('[data-live]')) return;
+  const m = location.pathname.match(/\/customers\/(\d+)\//);
+  const url = '/api/live/' + (m ? `?customer_id=${m[1]}` : '');
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return;
+    const data = await res.json();
+    document.querySelectorAll('[data-live]').forEach(el => {
+      const v = data[el.dataset.live];
+      if (v !== undefined) el.textContent = v;
+    });
+    if (lastEntryId !== null && data.latest_entry_id !== lastEntryId) {
+      const typing = document.activeElement &&
+        ['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName) &&
+        document.activeElement.value;
+      if (!typing) { refreshSnapshot(); location.reload(); return; }
+    }
+    lastEntryId = data.latest_entry_id;
+  } catch (e) {}
+}
+setInterval(pollLive, 5000);
+pollLive();
+// ---- Install prompt (add to home screen).
+let deferredInstall = null;
+window.addEventListener('beforeinstallprompt', e => {
+  e.preventDefault(); deferredInstall = e;
+  document.getElementById('installbar').style.display = 'block';
+});
+document.getElementById('installbtn').addEventListener('click', async () => {
+  if (!deferredInstall) return;
+  deferredInstall.prompt();
+  await deferredInstall.userChoice;
+  deferredInstall = null;
+  document.getElementById('installbar').style.display = 'none';
+});
+window.addEventListener('appinstalled', () => {
+  document.getElementById('installbar').style.display = 'none';
+});
+window.addEventListener('online', () => { syncQueue(); refreshSnapshot(); pollLive(); });
+window.addEventListener('offline', updateNetbar);
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js').catch(() => {});
+}
+updateNetbar();
+syncQueue();
+refreshSnapshot();
+</script>
+</body>
+</html>

@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Offline — ShopPulse{% endblock %}
+{% block content %}
+<div class="card" style="max-width:440px;margin:40px auto;text-align:center">
+  <h1>📴 You are offline</h1>
+  <p class="muted">No internet right now. Pages you opened before still
+  work, and baki/payment entries you make are saved on this phone and
+  sync automatically when internet comes back.</p>
+  <a class="btn" href="{% url 'dashboard' %}">Go to dashboard</a>
+</div>
+{% endblock %}

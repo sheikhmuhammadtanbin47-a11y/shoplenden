@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block title %}My Account — ShopPulse{% endblock %}
+{% block content %}
+<h1>My Account</h1>
+<p class="muted">{{ user.first_name }} · {{ user.mobile }}
+  {% if user.shop %}· {{ user.shop.name }}{% endif %}</p>
+<div class="grid">
+  <div class="card"><div class="big">৳<span data-live="due">{{ due }}</span></div>
+    <div class="muted">Your due now (baki)</div></div>
+  <div class="card"><div class="big">৳<span data-live="total_paid">{{ total_paid }}</span></div>
+    <div class="muted">Total paid (shod)</div></div>
+  <div class="card"><div class="big">৳<span data-live="total_baki">{{ total_baki }}</span></div>
+    <div class="muted">Total baki taken (confirmed)</div></div>
+  <div class="card"><div class="big">৳{{ total_returned }}</div>
+    <div class="muted">Total returned</div></div>
+  <div class="card"><div class="big">৳{{ pending_due }}</div>
+    <div class="muted">Pending — waiting for your Accept ({{ not_accepted_count }})</div></div>
+</div>
+{% if pending_entries %}
+<div class="card" style="border:2px solid #f59e0b">
+  <h2>⏳ Please check — Accept or Dispute (one tap)</h2>
+  <p class="muted">The shop wrote these entries. Tap <b>Accept</b> if
+  correct — only then it becomes final. Tap <b>Dispute</b> if wrong;
+  it will freeze and the shopkeeper will see it. You can do this
+  later at home, no hurry. A proof email with shop name and
+  shopkeeper Gmail was sent/queued to your Gmail.</p>
+  {% for e in pending_entries %}
+  <div class="card">
+    <p><b>{% if e.kind == 'baki' %}Baki{% elif e.kind == 'return' %}↩ Return{% else %}Payment{% endif %}
+    ৳{{ e.amount }}</b> · {{ e.shop.name }} ·
+    {{ e.created_at|date:"d M Y, h:i A" }}<br>
+    {{ e.item }}{{ e.note }}</p>
+    <form method="post" action="{% url 'entry_accept' e.pk %}" style="display:inline">
+      {% csrf_token %}<button type="submit" class="btn-green">✅ Accept</button>
+    </form>
+    <form method="post" action="{% url 'entry_dispute' e.pk %}" style="display:inline">
+      {% csrf_token %}<button type="submit">🚨 Dispute — this is wrong</button>
+    </form>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+<div class="card">
+  <h2>Your history (never deleted)</h2>
+  <table><tr><th>When</th><th>Type</th><th>Item / Note</th><th>Amount</th><th>Status</th><th>Due after</th></tr>
+  {% for h in history %}
+  <tr>
+    <td>{{ h.entry.created_at|date:"d M Y, h:i A" }}</td>
+    <td>{% if h.entry.kind == 'baki' %}<span class="due">Baki</span>
+        {% elif h.entry.kind == 'return' %}<span class="paid">↩ Return</span>
+        {% else %}<span class="paid">Payment</span>{% endif %}</td>
+    <td class="{% if h.entry.is_returned %}returned{% endif %}">
+      {{ h.entry.item }}{{ h.entry.note }}
+      {% if h.entry.is_returned %}<span class="badge badge-ret">Returned</span>
+      {% elif h.entry.is_partly_returned %}<span class="badge">Partly returned ৳{{ h.entry.returned_amount }}</span>{% endif %}
+    </td>
+    <td class="{% if h.entry.is_returned %}returned{% endif %}">৳{{ h.entry.amount }}</td>
+    <td>{{ h.entry.get_status_display }}</td>
+    <td class="due">৳{{ h.balance_after }}</td>
+  </tr>
+  {% empty %}<tr><td colspan="6" class="muted">No entries yet.</td></tr>
+  {% endfor %}</table>
+</div>
+{% endblock %}

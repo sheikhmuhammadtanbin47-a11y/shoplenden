@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Log in — ShopPulse{% endblock %}
+{% block content %}
+<div class="card" style="max-width:440px;margin:40px auto">
+  <h1>🛒 ShopPulse</h1>
+  <p class="muted">Shop baki khata, now digital. Shopkeepers and customers
+  both log in with mobile number + password. Works offline on the shop
+  phone after the first load.</p>
+  {% if error %}<div class="msg error">{{ error }}</div>{% endif %}
+  <form method="post">
+    {% csrf_token %}
+    <label>Mobile number</label>
+    <input name="mobile" inputmode="tel" autocomplete="username" required
+           placeholder="01XXXXXXXXX">
+    <label>Password / PIN</label>
+    <input name="password" type="password" autocomplete="current-password"
+           required>
+    <button type="submit" style="width:100%">Log in</button>
+  </form>
+  <p><b>Shopkeeper?</b> <a href="{% url 'register_shop' %}">Create your
+  shop account</a> with mobile number + Gmail.</p>
+  <p class="muted">Customer? Your shopkeeper created your ID with your
+  name and mobile number — log in here to see your due and payments.</p>
+  <hr style="border-color:#1e293b">
+  <p><b>First time customer?</b></p>
+  <p class="muted">Enter the mobile number your shopkeeper gave and
+  set your own password (at least 8 characters).</p>
+  <form method="get" action="{% url 'set_password' %}">
+    <label>Your mobile number</label>
+    <input name="mobile" inputmode="tel" required placeholder="01XXXXXXXXX">
+    <button type="submit" class="btn-green" style="width:100%">
+      Set my password</button>
+  </form>
+</div>
+{% endblock %}

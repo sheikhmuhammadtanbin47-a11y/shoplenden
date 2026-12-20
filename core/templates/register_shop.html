@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Create shop account — ShopPulse{% endblock %}
+{% block content %}
+<div class="card" style="max-width:480px;margin:40px auto">
+  <h1>🛒 Create your shop account</h1>
+  <p class="muted">Shopkeeper account: your mobile number <b>and Gmail
+  are both required</b>, so daily account info can go to Gmail.
+  One mobile number = one account.</p>
+  {% if error %}<div class="msg error">{{ error }}</div>{% endif %}
+  <form method="post">
+    {% csrf_token %}
+    <label>Shop name</label>
+    <input name="shop_name" required placeholder="Rahim General Store">
+    <label>Your name</label>
+    <input name="owner_name" required placeholder="Md. Rahim Uddin">
+    <label>Your mobile number</label>
+    <input name="mobile" inputmode="tel" autocomplete="username" required
+           placeholder="01XXXXXXXXX">
+    <label>Your Gmail (required)</label>
+    <input name="email" type="email" autocomplete="email" required
+           placeholder="yourshop@gmail.com">
+    <label>Password (at least 8 characters)</label>
+    <input name="password" type="password" autocomplete="new-password"
+           minlength="8" required>
+    <label>Type the password again</label>
+    <input name="confirm" type="password" autocomplete="new-password"
+           minlength="8" required>
+    <button type="submit" style="width:100%">Create shop account</button>
+  </form>
+  <p class="muted">Already have an account?
+  <a href="{% url 'login' %}">Log in</a>.</p>
+</div>
+{% endblock %}

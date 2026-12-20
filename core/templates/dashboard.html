@@ -1,0 +1,169 @@
+{% extends "base.html" %}
+{% block title %}Dashboard — ShopPulse{% endblock %}
+{% block content %}
+<h1>{{ shop.name }}</h1>
+
+<!-- 1) Search bar at the top: mobile number -> customer account -->
+<div class="card">
+  <form method="get">
+    <label>🔍 Search customer by mobile number (or name)</label>
+    <input name="q" value="{{ query }}" inputmode="tel"
+           placeholder="01XXXXXXXXX" autofocus>
+    <button type="submit">Search</button>
+    {% if query %}<a class="btn btn-ghost" href="{% url 'dashboard' %}">Clear</a>{% endif %}
+  </form>
+  {% if query %}
+  <table><tr><th>Name</th><th>Mobile</th><th>Due</th><th></th></tr>
+  {% for r in search_rows %}
+  <tr><td>{{ r.customer.first_name }}</td><td>{{ r.customer.mobile }}</td>
+      <td class="due">৳{{ r.due }}</td>
+      <td><a class="btn btn-green" href="{% url 'customer_detail' r.customer.pk %}">Open account</a></td></tr>
+  {% empty %}<tr><td colspan="4" class="muted">No customer with this
+    number. <a href="{% url 'customers' %}">Create their ID</a>.</td></tr>
+  {% endfor %}</table>
+  {% endif %}
+</div>
+
+<!-- 2) Total due till today, all customers (falls as they pay) -->
+<div class="grid">
+  <div class="card"><div class="big">৳<span data-live="total_due">{{ total_due }}</span></div>
+    <div class="muted">Total baki due till today (all customers together)</div></div>
+  <div class="card"><div class="big">৳<span data-live="today_collection">{{ today_collection }}</span></div>
+    <div class="muted">Collected today</div></div>
+  <div class="card"><div class="big">৳<span data-live="today_baki">{{ today_baki }}</span></div>
+    <div class="muted">New baki today</div></div>
+  <div class="card"><div class="big">৳{{ today_returned }}</div>
+    <div class="muted">Returned today</div></div>
+  <div class="card"><div class="big">{{ customer_count }}</div>
+    <div class="muted">Customers</div></div>
+  <div class="card"><div class="big">৳{{ total_pending }}</div>
+    <div class="muted">Pending — not yet Accepted by customers</div></div>
+</div>
+
+{% if not_accepted %}
+<div class="card" style="border:2px solid #f59e0b">
+  <h2>⏳ Not accepted yet ({{ not_accepted|length }})</h2>
+  <p class="muted">These entries are Pending until the customer taps
+  Accept in the app. They are not final due yet. Remind the customer
+  next time they come.</p>
+  <table><tr><th>Customer</th><th>Mobile</th><th>Type</th><th>Item</th><th>Amount</th><th>When</th></tr>
+  {% for e in not_accepted %}
+  <tr><td><a href="{% url 'customer_detail' e.customer.pk %}">{{ e.customer.first_name }}</a></td>
+      <td>{{ e.customer.mobile }}</td><td>{{ e.get_kind_display }}</td>
+      <td>{{ e.item }}{{ e.note }}</td><td>৳{{ e.amount }}</td>
+      <td>{{ e.created_at|date:"d M, h:i A" }}</td></tr>
+  {% endfor %}</table>
+</div>
+{% endif %}
+
+{% if disputed_entries %}
+<div class="card" style="border:2px solid #dc2626">
+  <h2>🚨 Disputed by customers ({{ disputed_entries|length }})</h2>
+  <p class="muted">Frozen entries — customer says these are wrong.
+  Records are never deleted. Talk to the customer, then Withdraw if
+  it was a mistake.</p>
+  <table><tr><th>Customer</th><th>Type</th><th>Item</th><th>Amount</th><th>When</th></tr>
+  {% for e in disputed_entries %}
+  <tr><td><a href="{% url 'customer_detail' e.customer.pk %}">{{ e.customer.first_name }}</a></td>
+      <td>{{ e.get_kind_display }}</td><td>{{ e.item }}{{ e.note }}</td>
+      <td>৳{{ e.amount }}</td><td>{{ e.created_at|date:"d M, h:i A" }}</td></tr>
+  {% endfor %}</table>
+</div>
+{% endif %}
+
+{% if alarm_rows %}
+<div class="card" style="border:2px solid #dc2626">
+  <h2>🚨 Alarm — due over 30 days and over ৳1000</h2>
+  <p class="muted">These customers have not paid in 30+ days and owe
+  more than ৳1000. Only you (the shopkeeper) see this alarm — the
+  customer does not.</p>
+  <table><tr><th>Name</th><th>Mobile</th><th>Due</th><th>Oldest unpaid</th></tr>
+  {% for r in alarm_rows %}
+  <tr><td><a href="{% url 'customer_detail' r.customer.pk %}">{{ r.customer.first_name }}</a></td>
+      <td>{{ r.customer.mobile }}</td>
+      <td class="due">৳{{ r.due }}</td>
+      <td>{{ r.alarm_age_days }} days (since {{ r.oldest_unpaid_at|date:"d M Y" }})</td></tr>
+  {% endfor %}</table>
+</div>
+{% endif %}
+
+{% if pending_emails %}
+<div class="card">
+  <h2>✉️ Gmail summaries waiting to send ({{ pending_emails|length }})</h2>
+  {% if not smtp_configured %}
+  <p class="muted">Email sending is not set up yet, so these summaries
+  are safely queued here — not sent, not lost. Set
+  <code>EMAIL_HOST</code>, <code>EMAIL_HOST_USER</code> and
+  <code>EMAIL_HOST_PASSWORD</code> (free Gmail App Password) in the
+  Render Environment and they will go out.</p>
+  {% endif %}
+  <table><tr><th>Customer</th><th>Gmail</th><th>Total baki</th><th>Paid</th><th>Due</th><th>Status</th></tr>
+  {% for s in pending_emails %}
+  <tr><td>{{ s.customer.first_name }}</td>
+      <td>{{ s.to_email|default:"Gmail not saved" }}</td>
+      <td>৳{{ s.total_baki }}</td><td class="paid">৳{{ s.total_paid }}</td>
+      <td class="due">৳{{ s.due }}</td><td>{{ s.get_status_display }}</td></tr>
+  {% endfor %}</table>
+</div>
+{% endif %}
+
+<!-- 3) All customers -->
+<div class="card">
+  <h2>All customers</h2>
+  <table><tr><th>Name</th><th>Mobile</th><th>Gmail</th><th>Password</th><th>Total baki</th><th>Paid</th><th>Due</th></tr>
+  {% for r in rows %}
+  <tr>
+    <td><a href="{% url 'customer_detail' r.customer.pk %}">{{ r.customer.first_name }}</a>
+        {% if r.alarm %} 🚨{% endif %}</td>
+    <td>{{ r.customer.mobile }}</td>
+    <td>{{ r.customer.email|default:"—" }}</td>
+    <td>{% if r.customer.password_set %}✅{% else %}⏳{% endif %}</td>
+    <td>৳{{ r.total_baki }}</td><td class="paid">৳{{ r.total_paid }}</td>
+    <td class="due">৳{{ r.due }}</td>
+  </tr>
+  {% empty %}<tr><td colspan="7" class="muted">No customers yet.
+    <a href="{% url 'customers' %}">Add your first customer</a>.</td></tr>
+  {% endfor %}</table>
+</div>
+
+
+<div class="card">
+  <h2>Recent entries</h2>
+  <table><tr><th>When</th><th>Customer</th><th>Type</th><th>Item</th><th>Amount</th></tr>
+  {% for e in recent %}
+  <tr><td>{{ e.created_at|date:"d M, h:i A" }}</td>
+      <td>{{ e.customer.first_name }}</td>
+      <td>{% if e.kind == 'baki' %}<span class="due">Baki</span>{% else %}<span class="paid">Payment</span>{% endif %}</td>
+      <td>{{ e.item }}</td><td>৳{{ e.amount }}</td></tr>
+  {% empty %}<tr><td colspan="5" class="muted">No entries yet.</td></tr>
+  {% endfor %}</table>
+</div>
+
+{% if user.role == 'owner' %}
+<div class="card">
+  <h2>Shop Gmail</h2>
+  <p class="muted">Account summaries (total due, paid, remaining) are
+  emailed from this Gmail to each customer's Gmail when both are
+  online / after sync.</p>
+  <form method="post" action="{% url 'shop_email' %}">
+    {% csrf_token %}
+    <label>Shopkeeper Gmail</label>
+    <input name="email" type="email" required value="{{ shop.email }}"
+           placeholder="yourshop@gmail.com">
+    <button type="submit">Save shop Gmail</button>
+  </form>
+</div>
+<div class="card">
+  <h2>Add staff</h2>
+  <form method="post" action="{% url 'add_staff' %}">
+    {% csrf_token %}
+    <label>Staff name</label><input name="name" required>
+    <label>Mobile number</label><input name="mobile" inputmode="tel" required>
+    <label>Staff Gmail (required)</label><input name="email" type="email" required>
+    <label>Password (at least 8 characters)</label>
+    <input name="password" type="password" minlength="8" required>
+    <button type="submit">Add staff</button>
+  </form>
+</div>
+{% endif %}
+{% endblock %}

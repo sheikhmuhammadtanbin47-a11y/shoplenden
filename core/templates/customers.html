@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Customers — ShopPulse{% endblock %}
+{% block content %}
+<h1>Customers</h1>
+<div class="card">
+  <form method="get">
+    <label>Search by name or mobile</label>
+    <input name="q" value="{{ query }}" placeholder="Rahim / 017...">
+    <button type="submit" class="btn-ghost">Search</button>
+  </form>
+</div>
+<div class="card">
+  <table><tr><th>Name</th><th>Mobile</th><th>Gmail</th><th>Password</th><th>Total baki</th><th>Paid</th><th>Due</th></tr>
+  {% for r in rows %}
+  <tr>
+    <td><a href="{% url 'customer_detail' r.customer.pk %}">{{ r.customer.first_name }}</a>
+        {% if r.alarm %} 🚨{% endif %}</td>
+    <td>{{ r.customer.mobile }}</td>
+    <td>{{ r.customer.email|default:"—" }}</td>
+    <td>{% if r.customer.password_set %}✅ set{% else %}⏳ not set yet{% endif %}</td>
+    <td>৳{{ r.total_baki }}</td><td class="paid">৳{{ r.total_paid }}</td>
+    <td class="due">৳{{ r.due }}</td>
+  </tr>
+  {% empty %}<tr><td colspan="7" class="muted">No customers found.</td></tr>
+  {% endfor %}</table>
+</div>
+<div class="card">
+  <h2>Add new customer</h2>
+  <p class="muted">Create the customer's ID with their name, mobile
+  number and Gmail. <b>Do not set their password</b> — the customer
+  installs/opens the app, enters their mobile number and sets their
+  own password (at least 8 characters). One mobile number = one
+  account only. Account summaries go to their Gmail; no SMS cost.</p>
+  <form method="post" data-offline-customer>
+    {% csrf_token %}
+    <label>Customer name</label><input name="name" required placeholder="Rahim Uddin">
+    <label>Mobile number</label><input name="mobile" inputmode="tel" required placeholder="01XXXXXXXXX">
+    <label>Customer Gmail (required — daily due/paid info goes here)</label>
+    <input name="email" type="email" required placeholder="customer@gmail.com">
+    <button type="submit">Create customer ID</button>
+  </form>
+</div>
+{% endblock %}

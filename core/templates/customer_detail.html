@@ -1,0 +1,123 @@
+{% extends "base.html" %}
+{% block title %}{{ customer.first_name }} — ShopPulse{% endblock %}
+{% block content %}
+<h1>{{ customer.first_name }}</h1>
+<p class="muted">Mobile: {{ customer.mobile }} ·
+Gmail: {{ customer.email|default:"not saved" }} ·
+Password: {% if customer.password_set %}✅ set by customer{% else %}⏳ customer has not set it yet{% endif %}</p>
+<div class="card">
+  <form method="post">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="email">
+    <label>Customer Gmail (summaries of due / paid / remaining go here)</label>
+    <input name="email" type="email" required value="{{ customer.email }}"
+           placeholder="customer@gmail.com">
+    <button type="submit" class="btn-ghost">Save Gmail</button>
+  </form>
+</div>
+<div class="grid">
+  <div class="card"><div class="big">৳<span data-live="due">{{ due }}</span></div>
+    <div class="muted">Due now (baki baki)</div></div>
+  <div class="card"><div class="big">৳<span data-live="total_baki">{{ total_baki }}</span></div>
+    <div class="muted">Total baki taken</div></div>
+  <div class="card"><div class="big">৳<span data-live="total_paid">{{ total_paid }}</span></div>
+    <div class="muted">Total paid (shod, confirmed)</div></div>
+  <div class="card"><div class="big">৳{{ total_returned }}</div>
+    <div class="muted">Total returned (confirmed)</div></div>
+  <div class="card"><div class="big">৳{{ pending_due }}</div>
+    <div class="muted">Pending Accept ({{ not_accepted_count }}) · Disputed ৳{{ disputed_due }}</div></div>
+</div>
+<p class="muted">Anti-fraud: every entry you write stays <b>Pending</b>
+until the customer taps Accept in the app, and a proof email (shop
+name, your Gmail, items, amount, time) goes to the customer's Gmail.
+Confirmed due above counts Accepted entries only.</p>
+
+<p><a class="btn btn-green" href="#add-baki">➕ Add</a></p>
+<div class="grid">
+  <div class="card" id="add-baki">
+    <h2>➕ Add — write what they took, then press Total</h2>
+    <p class="muted">Write each item and its price. Pressing
+    <b>Total</b> adds the items up, adds the total to the old due,
+    and emails the customer today's summary to their Gmail. Tomorrow
+    again: open this same number, press Add, write items, press
+    Total — old due + new due together.</p>
+    <form method="post" data-offline-form data-customer-id="{{ customer.pk }}">
+      {% csrf_token %}
+      <input type="hidden" name="kind" value="baki">
+      <div class="item-rows">
+        <div class="item-row">
+          <label>Item taken</label>
+          <input name="item_name" placeholder="Rice 5kg">
+          <label>Price (৳)</label>
+          <input name="item_amount" type="number" step="0.01" min="0.01"
+                 inputmode="decimal" placeholder="500">
+        </div>
+      </div>
+      <button type="button" class="btn-ghost add-item-row">+ Another item</button>
+      <p class="big">Total: ৳<span class="items-total">0</span></p>
+      <button type="submit" style="width:100%">Total</button>
+    </form>
+  </div>
+  <div class="card">
+    <h2>💵 Record payment</h2>
+    <p class="muted">Search the customer by mobile number, open the
+    account, write the paid amount here. Partial payment is fine —
+    due ৳100, paid ৳60, remaining due ৳40 is calculated
+    automatically. Fully paid shows due ৳0.</p>
+    <form method="post" data-offline-form data-customer-id="{{ customer.pk }}">
+      {% csrf_token %}
+      <input type="hidden" name="kind" value="payment">
+      <label>Amount paid (৳)</label>
+      <input name="amount" type="number" step="0.01" min="0.01" required
+             inputmode="decimal">
+      <label>Note (optional)</label>
+      <input name="note" placeholder="Cash / bKash">
+      <button type="submit" class="btn-green">Record payment</button>
+    </form>
+  </div>
+</div>
+
+<div class="card">
+  <h2>Ledger history (never deleted)</h2>
+  <p class="muted">Goods returned? Press <b>Return</b> on that item —
+  it will be crossed out here, due will reduce, and the customer
+  Accepts it in the app like every entry. Partial return is fine.</p>
+  <table><tr><th>When</th><th>Type</th><th>Item / Note</th><th>Amount</th><th>Status</th><th>Due after</th><th></th></tr>
+  {% for h in history %}
+  <tr>
+    <td>{{ h.entry.created_at|date:"d M Y, h:i A" }}</td>
+    <td>{% if h.entry.kind == 'baki' %}<span class="due">Baki</span>
+        {% elif h.entry.kind == 'return' %}<span class="paid">↩ Return</span>
+        {% else %}<span class="paid">Payment</span>{% endif %}</td>
+    <td class="{% if h.entry.is_returned %}returned{% endif %}">
+      {{ h.entry.item }}{{ h.entry.note }}
+      {% if h.entry.is_returned %}<span class="badge badge-ret">Returned</span>
+      {% elif h.entry.is_partly_returned %}<span class="badge">Partly returned ৳{{ h.entry.returned_amount }}</span>{% endif %}
+      {% if h.entry.returned_from %}<br><span class="muted">against: {{ h.entry.returned_from.item }}</span>{% endif %}
+    </td>
+    <td class="{% if h.entry.is_returned %}returned{% endif %}">৳{{ h.entry.amount }}</td>
+    <td>{{ h.entry.get_status_display }}{% if h.entry.dispute_note %}<br>{{ h.entry.dispute_note }}{% endif %}</td>
+    <td class="due">৳{{ h.balance_after }}</td>
+    <td>
+      {% if h.entry.kind == 'baki' and h.entry.returnable_amount > 0 %}
+      <form method="post" data-offline-form data-customer-id="{{ customer.pk }}">
+        {% csrf_token %}
+        <input type="hidden" name="kind" value="return">
+        <input type="hidden" name="returned_from" value="{{ h.entry.pk }}">
+        <input name="amount" type="number" step="0.01" min="0.01"
+               max="{{ h.entry.returnable_amount }}"
+               value="{{ h.entry.returnable_amount }}" inputmode="decimal"
+               aria-label="Return amount">
+        <button type="submit" class="btn-ghost">↩ Return</button>
+      </form>
+      {% endif %}
+      {% if h.entry.status == 'pending' or h.entry.status == 'disputed' %}
+      <form method="post" action="{% url 'entry_withdraw' h.entry.pk %}">
+        {% csrf_token %}<button type="submit" class="btn-ghost">Withdraw</button>
+      </form>{% endif %}
+    </td>
+  </tr>
+  {% empty %}<tr><td colspan="7" class="muted">No entries yet.</td></tr>
+  {% endfor %}</table>
+</div>
+{% endblock %}
