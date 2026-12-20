@@ -35,6 +35,6 @@ class Command(BaseCommand):
                 f"{pending} summar{'y' if pending == 1 else 'ies'} "
                 f"stay pending. Nothing was sent."))
             return
-        sent = send_pending(limit=500)
+        sent, attempted = send_pending(limit=500)
         self.stdout.write(self.style.SUCCESS(
-            f"Sent {sent} Gmail summar{'y' if sent == 1 else 'ies'}."))
+            f"Sent {sent}/{attempted} Gmail summaries."))
