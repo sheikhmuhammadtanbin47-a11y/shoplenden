@@ -86,11 +86,15 @@ SESSION_SAVE_EVERY_REQUEST = True
 # EMAIL_PORT=587, EMAIL_USE_TLS=True, EMAIL_HOST_USER=<shop gmail>,
 # EMAIL_HOST_PASSWORD=<free Gmail App Password>. Without these,
 # summaries stay queued as PENDING on the dashboard (never faked).
-EMAIL_HOST = os.environ.get("EMAIL_HOST", "")
+EMAIL_HOST = os.environ.get("EMAIL_HOST", "").strip()
 EMAIL_PORT = int(os.environ.get("EMAIL_PORT", "587"))
 EMAIL_USE_TLS = os.environ.get("EMAIL_USE_TLS", "True").lower() in (
     "1", "true", "yes")
-EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "")
-EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")
-DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", EMAIL_HOST_USER)
+EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "").strip()
+# Gmail shows App Passwords in spaced groups; spaces are not part
+# of the password, so remove all whitespace automatically.
+EMAIL_HOST_PASSWORD = "".join(
+    os.environ.get("EMAIL_HOST_PASSWORD", "").split())
+DEFAULT_FROM_EMAIL = os.environ.get(
+    "DEFAULT_FROM_EMAIL", EMAIL_HOST_USER).strip()
 EMAIL_TIMEOUT = 10
