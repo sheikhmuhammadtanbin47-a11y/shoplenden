@@ -10,8 +10,23 @@
 ১. **দোকানদারের account:** দোকানের নাম + নিজের নাম + mobile number
    + **Gmail (number-এর সাথে বাধ্যতামূলক)** + নিজের password
    (কমপক্ষে ৮ অক্ষর)। এক number-এ একটাই account।
-২. **Customer-এর ID:** দোকানদার নাম + mobile number + **customer-এর
-   Gmail (বাধ্যতামূলক)** দিয়ে ID খুলে দেবে। Password দোকানদার দেবে না।
+২. **Customer-এর ID (দুইভাবে):** (ক) দোকানদার নাম + mobile number +
+   **customer-এর Gmail (বাধ্যতামূলক)** দিয়ে ID খুলে দেবে। Password
+   দোকানদার দেবে না। (খ) **Referral ID দিয়ে join:** প্রত্যেক
+   দোকানদারের নিজের একটা referral ID আছে — ছোট, মাত্র ৩ digit
+   (যেমন `123`), মনে রাখা সহজ; dashboard-এ দেখা যায়, Copy/Share
+   করা যায়। Customer ওই ID + দোকানদারকে দেওয়া নিজের নাম/mobile
+   + Gmail দিয়ে join request পাঠাবে, **দোকানদার Accept করলেই**
+   চালু হবে, তার আগে না। Accept না করলে (Reject) কিছুই হবে না।
+   এতে কেউ দোকানদারকেও ফাঁসাতে পারবে না, customerকেও না — দুই
+   পক্ষই safe। এক customer একই account দিয়ে **অনেক দোকানে**
+   join করতে পারবে, যেকোনো সময় shop switch করে প্রত্যেক
+   দোকানের বাকি/history আলাদা আলাদা দেখবে। Customer-এর
+   page-এ **search bar-এর পাশে referral ID-র bar** আছে: যে
+   দোকানের referral ID দেবে, সেই দোকানের বাকির খাতা ওখানেই
+   খুলবে — **logout করা লাগবে না**। ওই দোকানে join করা না
+   থাকলে একই bar দিয়ে join request যাবে, দোকানদার Accept
+   করলে একই ID দিয়ে খাতা খুলবে।
 ৩. **Customer নিজের password দেবে:** app install/open করে দোকানদারের
    দেওয়া number দিলে নিজের মনমতো password দেওয়ার option আসবে
    (কমপক্ষে ৮ digit বা word)। তাহলেই account পুরো হবে।
@@ -37,17 +52,6 @@
    খুললেই নিজে নিজে আবার যাবে। Offline থাকলে জমা থাকবে, sync
    হলেই যাবে। নতুন দিনে dashboard খুললেই সবার daily summary
    mail-ও নিজে নিজে যাবে (দিনে একবার)।
-
-৯. **Anti-fraud Accept/Dispute + proof email:** দোকানদার বাকি/payment
-   লিখলেই সেটা **Pending** থাকবে, customer app-এ এক tap-এ
-   **Accept** করলেই পাকা হবে (বাসায় গিয়ে পরে করলেও হবে)। ভুল হলে
-   **Dispute** — entry freeze হবে, দুজনেই দেখবে, record মুছবে না।
-   Confirmed due শুধু Accepted হিসাবেই হবে, pending/disputed আলাদা
-   দেখাবে। প্রতিটা লেখায় customer-এর Gmail-এ proof mail যাবে:
-   দোকানের নাম, দোকানদারের Gmail, item, টাকা, নতুন মোট বাকি,
-   তারিখ/সময় — মিথ্যা বাকি লিখলে ভুক্তভোগী বুঝবে কোন দোকান/Gmail
-   থেকে হয়েছে, তখন সে ব্যবস্থা নিতে পারবে। Offline-এ mail queue
-   হয়ে sync-এ যাবে।
 
 ## Gmail পাঠানোর ব্যবস্থা (Brevo, free, সৎ কথা)
 
@@ -80,7 +84,7 @@ App Password), কিন্তু Render free-তে SMTP আটকায় ব
 
 উপরে **🤖 AI Assistant** menu: দোকান নিয়ে যা খুশি জিজ্ঞেস করো,
 বাংলা/English/Banglish যেভাবে খুশি — "কারা বাকি আছে list দাও",
-"alarm list দাও", "কে accept করেনি", "আজকে কত collection",
+"alarm list দাও", "আজকে কত collection",
 "Rahim-এর বাকি কত" (নাম বা number) — bot আলাদা আলাদা list করে
 সাথে সাথে দিয়ে দেবে, দোকানদারকে আলাদা করে খুঁজতে হবে না।
 Muse-এর মতো chat: জিজ্ঞেস করলেই লেখার ঘর খালি, ঘরটা সবসময়
@@ -98,14 +102,11 @@ bot একই listগুলো হিসাব থেকে সরাসরি �
 - Total/payment/return লিখলেই proof mail নিজে যাবে; আটকে থাকা
   mail পরের লেখায়, sync-এ, dashboard খুললেই নিজে আবার যাবে।
 - নতুন দিনে dashboard খুললেই সবার daily summary mail নিজে যাবে।
-- Dashboard-এর উপরে এক নজরে: alarm কয়জন, accept করেনি কয়টা,
   disputed কয়টা। Customer list নিজে নিজে সাজানো: alarm আগে,
   তারপর overdue, তারপর বড় বাকি; লাল/হলুদ রঙে চিহ্নিত।
-- Reminder list: কারা accept করেনি, customer অনুযায়ী গোছানো,
   পুরনোটা আগে, কত দিন ধরে অপেক্ষা তাও দেখাবে।
 - Quick search: লিখতে লিখতেই customer list ছোট হয়ে আসবে।
 - এক tap-এ **Paid full**, Paid half, Return full; customer-এর
-  এক tap-এ **Accept all**।
 - সব জায়গায় মোট হিসাব নিজে নিজে: dashboard, customers page,
   customer-এর account; customer app খুললেই reminder card-এ
   বাকি আর pending দেখাবে।
@@ -177,7 +178,39 @@ Demo customer: `01811111111` (বাকি ৬০০), `01822222222` (alarm demo
 Customer মাল ফেরত দিলে দোকানদার তার history-তে গিয়ে ওই item-এর
 পাশে **Return** চাপবে (আংশিক টাকাও হবে)। Itemটা কেটে (cross)
 দেখাবে, Returned লেখা থাকবে, history মুছবে না, বাকি কমে যাবে।
-Customer app-এ Accept করলেই পাকা হবে, Gmail-এ proof mail যাবে।
+Customer-এর কোনো Accept লাগবে না, শুধু বাকি+history দেখবে; Gmail-এ proof mail নিজে যাবে।
 Offline-এও Return লেখা যাবে, internet এলে sync হবে।
 
 App Password-এর ফাঁকা জায়গা নিজে নিজে মুছে যাবে। Mail না গেলে শুধু dashboardটা খোলো — আটকে থাকা mail নিজে আবার যাবে, আর কারণটা pending card-এর Details-এ **Last error**-এ দেখা যাবে।
+
+## নতুন সহজ নিয়ম (২০ ডিসেম্বর ২০২৬)
+
+- **Customer Accept নাই, কোনো button-ই নাই:** customer শুধু বাকি আর
+  history দেখবে (view-only)। হিসাব লিখলেই সঙ্গে সঙ্গে পাকা, due
+  সঙ্গে সঙ্গে বদলাবে।
+- **Anti-fraud:** প্রতিটা হিসাবেই proof email নিজে যাবে (দোকানের
+  নাম, দোকানদারের Gmail/mobile, জিনিস, টাকা, সময়)। History কখনো
+  edit/delete করা যাবে না; ভুল হলে return/adjustment দিয়ে ঠিক।
+- **📜 History search:** History-তে নাম/number search দিলেই ওই
+  customer-এর সব history তারিখ অনুযায়ী। Customer-এর একটাই
+  history — নিজের সবকিছু।
+- **Delete customer:** confirm করে active list থেকে সরবে, audit
+  history archive হয়ে থাকবে, মুছবে না।
+- **🤖 AI হিসাব লিখবে:** AI-কে বলুন "Rahim chal 2kg 100 taka, dal
+  1kg 80 taka nise" — বাকি, total, email সব auto। "Rahim 500 taka
+  shod dise" — শোধ minus। ফেরতও বলা যাবে। নাম/টাকা বুঝতে না
+  পারলে AI জিজ্ঞেস করবে, টাকা অনুমান করবে না। 🎤 voice-ও আছে।
+
+## Offline entry box (MB/wifi ছাড়া, AI ছাড়া)
+
+Customer page-এ একটাই box, পাশাপাশি দুইটা খোপ — বামে কী কী
+নিয়েছে (chal 2kg / dal 1kg / lobon, এক লাইনে একটা), ডানে
+কোনটার কত টাকা (100 / 80 / 20, এক লাইনে একটা সংখ্যা)।
+**Total** চাপলেই শুধু সংখ্যাগুলো যোগ হয়ে বাকি save হবে, proof
+mail নিজে যাবে। পুরো offline চলবে (internet এলে sync + mail),
+online-ও চলবে। দুই পাশের লাইন না মিললে warning আসবে, কিছুই
+save হবে না — টাকা অনুমান করা হবে না। বাংলা সংখ্যাও চলবে।
+
+## Password ভুলে গেলে (Forgot password)
+
+Login page-এ **Forgot password?** -> mobile number বা Gmail দাও -> account-এর Gmail-এ ৬ digit code যাবে (Brevo দিয়ে) -> code + নতুন password (কমপক্ষে ৮ অক্ষর) দিলেই password বদলে যাবে, তারপর login। Code ১৫ মিনিট চলবে, ভুল code ৫ বার দিলে code বন্ধ, ঘণ্টায় সর্বোচ্চ ৩টা code। দোকানদার, staff, customer — সবার জন্য।

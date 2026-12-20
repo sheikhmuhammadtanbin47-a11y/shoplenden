@@ -11,9 +11,24 @@ SMS cost. Account info goes to the customer's Gmail instead.
 1. **Shopkeeper account:** shop name + own name + mobile number +
    **Gmail (required with the number)** + own password (min 8).
    One mobile number = one account in the whole system.
-2. **Customer ID:** shopkeeper creates it with customer name + mobile
-   number + **customer Gmail (required)**. No password is set by the
-   shopkeeper.
+2. **Customer ID (two ways):** (a) shopkeeper creates it with customer
+   name + mobile number + **customer Gmail (required)**. No password
+   is set by the shopkeeper. (b) **Referral-ID join:** every shop has
+   its own referral ID (shown on the dashboard, copy/share + join
+   link; short 3-digit ID, e.g. `123` — letter+3 digits only if
+   3-digit IDs ever run out). The customer enters it with the
+   name/mobile they gave the shopkeeper + Gmail; the request goes
+   to the shopkeeper, who must **Accept** before anything is
+   active (Reject = no account). Nobody joins a shop without
+   approval — shopkeeper and customer both safe from fraud. One
+   customer can join **many shops** with one account and switch
+   between them anytime; each shop's due/history is separate, and
+   proof emails show only that shop's hisab. On the customer's
+   page, **beside the search bar there is a referral ID bar**:
+   enter a shop's referral ID and that shop's baki khata opens
+   right there — **no logout** to switch shops. Not joined yet?
+   The same bar sends the join request; after the shopkeeper
+   Accepts, the same ID opens that shop.
 3. **Customer sets own password:** customer installs/opens the app,
    enters the mobile number the shopkeeper gave, and sets their own
    password (at least 8 characters, digits or words). Account complete.
@@ -45,20 +60,30 @@ SMS cost. Account info goes to the customer's Gmail instead.
 9. **Returns (goods given back):** in the customer's history, press
    **Return** on that baki item (partial amount allowed). The item is
    crossed out with a Returned badge, history is never deleted, and
-   due reduces (baki − paid − returned). Returns follow the same
-   Accept/Dispute + proof-email flow, offline too.
-10. **Anti-fraud Accept/Dispute + proof email:** every due/payment/return the
-   shopkeeper writes stays **Pending** until the customer one-tap
-   **Accepts** it in the app (can accept later at home; reminder on
-   app open). **Dispute** freezes the entry — both sides see it and
-   the record is never deleted. Confirmed due counts Accepted entries
-   only; pending/disputed are shown separately. The shopkeeper
-   dashboard lists not-accepted and disputed entries. Every write
-   emails proof to the customer Gmail: shop name, shopkeeper Gmail,
-   items, amount, new total due, date/time — so a victim of a false
-   due knows exactly which shop/Gmail did it and can act. Offline
-   proof emails queue and send on sync; without Brevo/SMTP they stay
-   honestly PENDING.
+   due reduces immediately (baki − paid − returned), proof email
+   automatic, offline too.
+10. **Easy + anti-fraud, customer view-only:** NO customer Accept
+   (customers have no time) and no customer action buttons at all —
+   the customer just sees due + history. Every entry is final
+   immediately and proof email goes instantly to the customer
+   Gmail: shop name, shopkeeper Gmail/mobile, items, amount, new
+   due, date/time — so a victim of a false due knows exactly which
+   shop/Gmail did it. History/audit entries can never be edited or
+   deleted; corrections are return/adjustment entries only.
+11. **📜 History with search:** shopkeeper searches name/mobile in
+   History -> that customer's full date-wise history. Customer has
+   one history: their own, everything.
+12. **Delete customer = archive:** confirm step, removed from the
+   active list, audit record + history kept archived, never erased.
+13. **🤖 AI writes hisab:** tell the AI "Rahim chal 2kg 100 taka,
+   dal 1kg 80 taka nise" -> baki + total + proof email automatic.
+   "Rahim 500 taka shod dise" -> payment minus. Return -> adjust.
+   Ambiguous customer / missing amount -> AI asks, never guesses
+   money. Voice input (🎤) too. Manual UI all stays.
+
+## Forgot password
+
+Login page -> **Forgot password?** -> enter mobile number or Gmail -> a 6-digit code is emailed to the account's Gmail (Brevo HTTPS first, Gmail SMTP fallback) -> enter the code + a new password (min 8) -> log in. Code expires in 15 minutes, max 5 wrong attempts, one use only, max 3 codes per account per hour, and the reply is identical whether the account exists or not (no enumeration). Works for shopkeeper, staff and customer. Without Brevo/SMTP configured the code email is recorded FAILED with the honest reason, never faked as sent.
 
 ## Gmail sending setup (Brevo HTTPS, free, honest)
 
@@ -103,7 +128,7 @@ dashboard with the last error shown — never faked as sent.
 
 Top menu **🤖 AI Assistant**: ask anything shop-related in Bangla,
 English or Banglish — "kara baki ache list dao", "alarm list",
-"ke accept koreni", "ajke koto collection", "Rahim er baki koto"
+"ajke koto collection", "Rahim er baki koto"
 (name or mobile) — and the bot answers with separate lists from
 live shop data, so no searching around. Muse-style chat: input
 clears after asking, stays at the bottom, quick-ask buttons.
@@ -122,16 +147,14 @@ same lists from live data with built-in rules.
   auto-retry on write, sync and dashboard open. No send button.
 - Daily summary email queues+sends itself when the dashboard is
   opened on a new day (once per customer per day).
-- Dashboard needs-attention strip: alarm / not-accepted / disputed
-  counts at a glance; customer list auto-sorted alarm → overdue →
-  biggest due, red/amber highlighting (overdue = 30+ days).
-- Auto reminder list: who has not Accepted yet, grouped by
-  customer, oldest first, waiting days shown.
+- Dashboard needs-attention strip: alarm + History search at a
+  glance; customer list auto-sorted alarm → overdue → biggest due,
+  red/amber highlighting (overdue = 30+ days).
 - Quick search: customer list filters as you type (name/mobile).
 - One-tap **Paid full** (dashboard/customers/customer page),
-  Paid half, one-tap Return full, customer one-tap **Accept all**.
+  Paid half, one-tap Return full.
 - Auto totals everywhere: dashboard, customers page, customer
-  account, customer reminder card (due + pending) on app open.
+  account + reminder card on app open.
 - Live 5-second updates, offline queue + instant sync (below).
 
 ## Instant updates
@@ -187,24 +210,7 @@ data; real customers get real Gmails at ID creation.
 python manage.py test
 ```
 
-57 tests: partial payment (1000−400=600, 100−60=40, due 0), returns
-(full/partial math, crossed-out display both sides, over-return
-blocked, dispute freeze, proof email, offline sync dedupe),
-Accept/Dispute anti-fraud, Total/Add
-multi-item flow + old/new due + email queue, real send with SMTP/Brevo
-configured (mocked), daily summaries, Gmail-required account creation
-(shopkeeper/customer/staff/offline), customer sets own min-8
-password, one-number-one-account, alarm rule (>30 days and >৳1000,
-shopkeeper only), dashboard order (search → total due → all
-customers), isolation, offline sync dedupe, live stats, snapshot,
-installable PWA manifest/service worker, logout, AI bot
-(no-key Bangla/Banglish/English lists, customer lookup, isolation,
-Gemini mock + Groq fallback chain, customer blocked/staff allowed,
-chat UI), automation (no manual email button/endpoint, auto-retry
-on dashboard load and on write, new-day daily summary once +
-shop-scoped, reminder grouping, overdue/alarm highlighting,
-one-tap paid-full, customers auto totals, customer reminder card
-+ Accept all).
+104 tests: partial payment, returns, no-Accept instant due, customer view-only, proof email, delete=archive, History search, AI writes baki/payment/return + clarification + Gemini JSON parse, alarm, isolation, offline sync, PWA, long session, referral-ID join (request -> shopkeeper Accept/Reject, isolation, duplicate number), referral switch bar beside customer search (member opens khata no-logout, non-member join request once, wrong ID, history search), offline two-column entry box (items | prices, Total sums numbers only, mismatch saves nothing), forgot password (6-digit code to Gmail via Brevo/SMTP, 15-min expiry, 5-attempt lock, 3/hour rate limit, no account enumeration, honest email status).
 
 ## Honest limitations
 
@@ -226,3 +232,13 @@ one-tap paid-full, customers auto totals, customer reminder card
   slow; offline use is unaffected.
 
 App Password spaces are removed automatically. If a proof email does not arrive, just open the shopkeeper dashboard: waiting mails retry automatically and the quiet pending card shows the last error reason (password redacted) under Details.
+
+## Offline entry box (no MB/wifi, no AI)
+
+On the customer page: ONE box, two columns side by side — left
+what they took (chal 2kg / dal 1kg / lobon, one per line), right
+the price of each (100 / 80 / 20, one number per line). Press
+**Total**: only the numbers are summed, baki is saved, proof email
+goes automatically. Fully offline (pure JS + queue, syncs when
+internet returns) and online. Line counts differing = warning,
+nothing saved — money is never guessed. Bangla digits work too.
