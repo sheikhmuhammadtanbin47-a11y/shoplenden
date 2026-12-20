@@ -1028,3 +1028,12 @@ class AutomationTests(ShopPulseBase):
         sw = self.client.get(reverse("service_worker"))
         self.assertContains(sw, "startsWith('/ai/')")
         self.assertContains(sw, "shoppulse-v2")
+
+
+class SessionPersistenceTests(TestCase):
+    def test_long_rolling_session_no_auto_logout(self):
+        from django.conf import settings
+        self.assertEqual(settings.SESSION_COOKIE_AGE, 60*60*24*90)
+        self.assertTrue(settings.SESSION_SAVE_EVERY_REQUEST)
+        self.assertFalse(settings.SESSION_EXPIRE_AT_BROWSER_CLOSE)
+        self.assertTrue(settings.SESSION_COOKIE_HTTPONLY)
