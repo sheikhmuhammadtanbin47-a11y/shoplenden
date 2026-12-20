@@ -659,6 +659,13 @@ def ai_bot(request):
             request.session.pop("shop_ai_history", None)
             return redirect("ai_bot")
         question = request.POST.get("question", "").strip()
+        ajax = request.headers.get("X-Requested-With") == "fetch"
+        if not question:
+            if ajax:
+                return JsonResponse(
+                    {"error": "Question was empty — please type "
+                              "again and press Ask."}, status=400)
+            return redirect("ai_bot")
         if question:
             history = request.session.get("shop_ai_history", [])
             answer = answer_question(
@@ -671,6 +678,9 @@ def ai_bot(request):
                 {"role": "assistant", "text": answer},
             ])[-12:]
             request.session["shop_ai_history"] = history
+            if ajax:
+                return JsonResponse({"answer": answer,
+                                     "question": question})
         return redirect("ai_bot")
     return render(request, "ai_bot.html", {
         "history": request.session.get("shop_ai_history", []),
@@ -1009,7 +1019,7 @@ def manifest(request):
 
 def service_worker(request):
     js = """
-const CACHE = 'shoppulse-v1';
+const CACHE = 'shoppulse-v2';
 const SHELL = ['/', '/login/', '/customers/', '/offline/',
                '/static/core/icon.svg'];
 self.addEventListener('install', e => {
@@ -1022,6 +1032,9 @@ self.addEventListener('activate', e => {
     .then(() => self.clients.claim()));
 });
 self.addEventListener('fetch', e => {
+  const url = new URL(e.request.url);
+  // AI chat always goes straight to the network, never cache/offline.
+  if (url.pathname.startsWith('/ai/')) return;
   if (e.request.method !== 'GET') return;  // writes go via sync queue
   e.respondWith(
     fetch(e.request).then(res => {

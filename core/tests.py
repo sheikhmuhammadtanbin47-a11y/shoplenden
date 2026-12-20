@@ -524,7 +524,7 @@ class LiveAndPwaTests(ShopPulseBase):
         self.assertEqual(data["display"], "standalone")
         self.assertTrue(data["icons"])
         sw = self.client.get(reverse("service_worker"))
-        self.assertContains(sw, "shoppulse-v1")
+        self.assertContains(sw, "shoppulse-v2")
 
     def test_logout_get_works(self):
         self.client.force_login(self.owner)
@@ -989,3 +989,42 @@ class AutomationTests(ShopPulseBase):
         other_pending.refresh_from_db()
         self.assertEqual(other_pending.status,
                          LedgerEntry.Status.PENDING)
+
+    def test_ai_ajax_post_returns_answer_json(self):
+        self._entry(self.customer, LedgerEntry.Kind.BAKI, "600")
+        self.client.force_login(self.owner)
+        response = self.client.post(
+            reverse("ai_bot"),
+            {"question": "Who owes baki? Give me the list"},
+            HTTP_X_REQUESTED_WITH="fetch")
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertIn("600", data["answer"])
+        self.assertEqual(data["question"],
+                         "Who owes baki? Give me the list")
+        # Plain form fallback still works (full-page POST).
+        response = self.client.post(
+            reverse("ai_bot"), {"question": "Alarm list dao"})
+        self.assertEqual(response.status_code, 302)
+        page = self.client.get(reverse("ai_bot"))
+        self.assertContains(page, "Alarm list dao")
+
+    def test_ai_ajax_empty_question_error_json(self):
+        self.client.force_login(self.owner)
+        response = self.client.post(
+            reverse("ai_bot"), {"question": ""},
+            HTTP_X_REQUESTED_WITH="fetch")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("empty", response.json()["error"])
+
+    def test_ai_page_js_captures_question_and_sw_bypasses_ai(self):
+        self.client.force_login(self.owner)
+        page = self.client.get(reverse("ai_bot"))
+        # Question captured before clearing; error bubble + timeout.
+        self.assertContains(page, "body.set('question', text)")
+        self.assertContains(page, "bubble error")
+        self.assertContains(page, "AbortController")
+        self.assertContains(page, "plainFallback")
+        sw = self.client.get(reverse("service_worker"))
+        self.assertContains(sw, "startsWith('/ai/')")
+        self.assertContains(sw, "shoppulse-v2")
