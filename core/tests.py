@@ -1,8 +1,10 @@
+import io
 import json
 import os
 import smtplib
 import subprocess
 import sys
+import urllib.error
 import uuid
 from unittest import mock
 from datetime import timedelta
@@ -139,6 +141,7 @@ class TotalAddFlowTests(ShopPulseBase):
 
 
 @override_settings(
+    BREVO_API_KEY="",
     EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
     EMAIL_HOST="smtp.gmail.com", EMAIL_HOST_USER="rahimshop@gmail.com",
     EMAIL_HOST_PASSWORD="app-password",
@@ -207,6 +210,65 @@ class EmailSendTests(ShopPulseBase):
         self.assertEqual(queue_daily_summaries(), 0)
         summary = EmailSummary.objects.get(customer=self.customer)
         self.assertTrue(summary.subject.startswith("Daily summary"))
+
+
+@override_settings(BREVO_API_KEY="brevo-secret-key",
+                   SHOP_GMAIL="rahimshop@gmail.com",
+                   EMAIL_HOST="", EMAIL_HOST_USER="",
+                   EMAIL_HOST_PASSWORD="")
+class BrevoEmailTests(ShopPulseBase):
+    def _fake_response(self, status=201, body=b'{"messageId":"x"}'):
+        response = mock.MagicMock()
+        response.status = status
+        response.read.return_value = body
+        response.__enter__.return_value = response
+        response.__exit__.return_value = False
+        return response
+
+    def test_brevo_https_send_success(self):
+        self.client.force_login(self.owner)
+        with mock.patch("core.emails.urllib.request.urlopen",
+                        return_value=self._fake_response()) as urlopen:
+            self.client.post(
+                reverse("customer_detail", args=[self.customer.pk]),
+                {"kind": "baki", "item_name": ["Rice"],
+                 "item_amount": ["100"]})
+        request = urlopen.call_args[0][0]
+        self.assertEqual(request.full_url,
+                         "https://api.brevo.com/v3/smtp/email")
+        self.assertEqual(request.headers.get("Api-key"),
+                         "brevo-secret-key")
+        payload = json.loads(request.data.decode("utf-8"))
+        self.assertEqual(payload["sender"]["email"],
+                         "rahimshop@gmail.com")
+        self.assertEqual(payload["to"], [{"email": "karim@gmail.com"}])
+        self.assertIn("100", payload["textContent"])
+        summary = EmailSummary.objects.get(customer=self.customer)
+        self.assertEqual(summary.status, EmailSummary.Status.SENT)
+        self.assertEqual(summary.error, "")
+
+    def test_brevo_failure_redacted_and_queued(self):
+        self.client.force_login(self.owner)
+        failure = urllib.error.HTTPError(
+            "https://api.brevo.com/v3/smtp/email", 401, "Unauthorized",
+            None, io.BytesIO(
+                b'{"message":"bad key brevo-secret-key"}'))
+        with mock.patch("core.emails.urllib.request.urlopen",
+                        side_effect=failure), \
+                self.assertLogs("core.emails", level="WARNING") as logs:
+            self.client.post(
+                reverse("customer_detail", args=[self.customer.pk]),
+                {"kind": "payment", "amount": "60"})
+        summary = EmailSummary.objects.get(customer=self.customer)
+        self.assertEqual(summary.status, EmailSummary.Status.FAILED)
+        self.assertIn("Brevo API HTTP 401", summary.error)
+        self.assertIn("verified", summary.error)
+        self.assertNotIn("brevo-secret-key", summary.error)
+        self.assertFalse(any("brevo-secret-key" in line
+                             for line in logs.output))
+        dashboard = self.client.get(reverse("dashboard"))
+        self.assertContains(dashboard, "Send pending emails now")
+        self.assertNotContains(dashboard, "brevo-secret-key")
 
 
 class AccountCreationTests(ShopPulseBase):

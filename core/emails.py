@@ -1,15 +1,18 @@
-"""Proof/summary Gmail on every ledger write (baki/payment/return).
+"""Proof/summary email on every ledger write (baki/payment/return).
 
-Honest behaviour: without SMTP env (EMAIL_HOST / EMAIL_HOST_USER /
-EMAIL_HOST_PASSWORD) summaries stay PENDING in the queue, shown on
-the shopkeeper dashboard — never marked sent without being sent.
-For Gmail use a free Gmail App Password (Google Account -> Security
--> App passwords), set only in Render Environment, never in
-code/GitHub/chat.
+Sending: Brevo HTTPS API first (BREVO_API_KEY env) because Render
+free blocks outgoing SMTP; Gmail SMTP is the fallback when no Brevo
+key is set. Honest behaviour: without either configured, summaries
+stay PENDING in the queue, shown on the shopkeeper dashboard —
+never marked sent without being sent. Keys/passwords live only in
+Render Environment, never in code/GitHub/chat.
 """
+import json
 import logging
 import re
 import smtplib
+import urllib.error
+import urllib.request
 
 from django.conf import settings
 from django.core.mail import EmailMessage
@@ -32,10 +35,74 @@ def smtp_configured():
                 and getattr(settings, "EMAIL_HOST_PASSWORD", ""))
 
 
+def brevo_configured():
+    return bool(getattr(settings, "BREVO_API_KEY", ""))
+
+
+def email_configured():
+    return brevo_configured() or smtp_configured()
+
+
+class BrevoError(Exception):
+    """Brevo API rejected/failed the send (message is redacted)."""
+
+
+def _brevo_sender(summary):
+    return (getattr(settings, "SHOP_GMAIL", "")
+            or getattr(settings, "EMAIL_HOST_USER", "")
+            or summary.from_email or "")
+
+
+def _send_brevo(summary):
+    """Send via Brevo transactional HTTPS API (works where SMTP
+    ports are blocked, e.g. Render free). Raises BrevoError."""
+    sender_email = _brevo_sender(summary)
+    if not sender_email:
+        raise BrevoError(
+            "No sender Gmail set: set SHOP_GMAIL (or EMAIL_HOST_USER) "
+            "in Render Environment and verify it in Brevo.")
+    shop_name = summary.shop.name if summary.shop else "ShopPulse"
+    payload = {
+        "sender": {"name": shop_name, "email": sender_email},
+        "to": [{"email": summary.to_email}],
+        "subject": summary.subject,
+        "textContent": summary.body,
+    }
+    if summary.from_email and summary.from_email != sender_email:
+        payload["replyTo"] = {"email": summary.from_email}
+    request = urllib.request.Request(
+        "https://api.brevo.com/v3/smtp/email",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "api-key": settings.BREVO_API_KEY,
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(
+                request, timeout=getattr(settings, "EMAIL_TIMEOUT", 10)
+        ) as response:
+            status = getattr(response, "status", 200)
+            body = response.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", "replace")[:300]
+        raise BrevoError(
+            f"Brevo API HTTP {exc.code}: {detail}") from None
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise BrevoError(f"Brevo API unreachable: {exc}") from None
+    if status not in (200, 201, 202):
+        raise BrevoError(f"Brevo API HTTP {status}: {body[:300]}")
+
+
 def _safe_error(exc):
     """Short, honest failure reason for dashboard/logs — never the
     App Password (plain or spaced) or other credentials."""
     text = f"{type(exc).__name__}: {exc}".strip()
+    for secret in (getattr(settings, "BREVO_API_KEY", "") or "",):
+        if secret:
+            text = text.replace(secret, "[redacted]")
     password = getattr(settings, "EMAIL_HOST_PASSWORD", "") or ""
     if password:
         text = text.replace(password, "[redacted]")
@@ -45,7 +112,11 @@ def _safe_error(exc):
     # Catch any spaced app-password-looking groups in provider text.
     text = re.sub(r"\b(?:[A-Za-z]{4}\s+){3}[A-Za-z]{4}\b",
                   "[redacted]", text)
-    if isinstance(exc, smtplib.SMTPAuthenticationError):
+    if isinstance(exc, BrevoError):
+        text += (" — check BREVO_API_KEY in Render Environment and "
+                 "that the sender Gmail (SHOP_GMAIL) is verified "
+                 "in Brevo (Senders & IP).")
+    elif isinstance(exc, smtplib.SMTPAuthenticationError):
         text += (" — Gmail refused the login. Check EMAIL_HOST_USER "
                  "is the same Gmail that made the App Password, and "
                  "EMAIL_HOST_PASSWORD is that 16-letter App Password "
@@ -54,7 +125,8 @@ def _safe_error(exc):
         text += (" — could not reach the mail server. Check "
                  "EMAIL_HOST=smtp.gmail.com, EMAIL_PORT=587, "
                  "EMAIL_USE_TLS=True; some free hosts block "
-                 "outgoing SMTP ports.")
+                 "outgoing SMTP ports (Render free does) — use "
+                 "BREVO_API_KEY instead.")
     return text[:500]
 
 
@@ -143,26 +215,28 @@ def try_send(summary):
         logger.warning("Proof email %s not sent: %s",
                        summary.pk, summary.error)
         return False
-    if not smtp_configured():
-        missing = [name for name in ("EMAIL_HOST", "EMAIL_HOST_USER",
-                                     "EMAIL_HOST_PASSWORD")
-                   if not getattr(settings, name, "")]
-        summary.error = ("Email sending is not set up yet "
-                         f"(missing {', '.join(missing)} in Render "
-                         "Environment); summary is queued.")
+    if not email_configured():
+        summary.error = ("Email sending is not set up yet (set "
+                         "BREVO_API_KEY, or EMAIL_HOST / "
+                         "EMAIL_HOST_USER / EMAIL_HOST_PASSWORD, in "
+                         "Render Environment); summary is queued.")
         summary.save(update_fields=["error"])
         logger.warning("Proof email %s not sent: %s",
                        summary.pk, summary.error)
         return False
     try:
-        # Gmail SMTP sends from the authenticated Gmail; the shop's
-        # own Gmail goes in Reply-To so the customer can reply there.
-        EmailMessage(
-            summary.subject, summary.body,
-            settings.DEFAULT_FROM_EMAIL or settings.EMAIL_HOST_USER,
-            [summary.to_email],
-            reply_to=[summary.from_email] if summary.from_email else None,
-        ).send(fail_silently=False)
+        if brevo_configured():
+            _send_brevo(summary)
+        else:
+            # Gmail SMTP fallback: sends from the authenticated
+            # Gmail; shop Gmail goes in Reply-To.
+            EmailMessage(
+                summary.subject, summary.body,
+                settings.DEFAULT_FROM_EMAIL or settings.EMAIL_HOST_USER,
+                [summary.to_email],
+                reply_to=[summary.from_email]
+                if summary.from_email else None,
+            ).send(fail_silently=False)
     except Exception as exc:  # keep queued, show honest error
         summary.status = EmailSummary.Status.FAILED
         summary.error = _safe_error(exc)
@@ -199,7 +273,7 @@ def send_pending(limit=100, shop=None):
 def queue_daily_summaries():
     """Daily Gmail info (command: send_email_summaries --daily):
     customers with activity today or a standing due. Same-day
-    duplicates skipped; without SMTP they stay honestly PENDING."""
+    duplicates skipped; without Brevo/SMTP they stay PENDING."""
     from django.contrib.auth import get_user_model
     from django.db.models import Q
 
