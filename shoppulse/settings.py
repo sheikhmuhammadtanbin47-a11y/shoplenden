@@ -81,11 +81,16 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 SESSION_COOKIE_AGE = 60 * 60 * 72  # rolling 72-hour sessions
 SESSION_SAVE_EVERY_REQUEST = True
 
-# ---- Gmail summaries (SMTP). Set in Render Environment only, never
-# in code/GitHub/chat. For Gmail: EMAIL_HOST=smtp.gmail.com,
+# ---- Proof-email sending. Set in Render Environment only, never
+# in code/GitHub/chat. Preferred on Render free (outgoing SMTP is
+# blocked there): Brevo HTTPS API — BREVO_API_KEY from brevo.com,
+# sender SHOP_GMAIL (verified in Brevo) or EMAIL_HOST_USER.
+# Fallback if no Brevo key: Gmail SMTP (EMAIL_HOST=smtp.gmail.com,
 # EMAIL_PORT=587, EMAIL_USE_TLS=True, EMAIL_HOST_USER=<shop gmail>,
-# EMAIL_HOST_PASSWORD=<free Gmail App Password>. Without these,
+# EMAIL_HOST_PASSWORD=<free Gmail App Password>). Without either,
 # summaries stay queued as PENDING on the dashboard (never faked).
+BREVO_API_KEY = os.environ.get("BREVO_API_KEY", "").strip()
+SHOP_GMAIL = os.environ.get("SHOP_GMAIL", "").strip()
 EMAIL_HOST = os.environ.get("EMAIL_HOST", "").strip()
 EMAIL_PORT = int(os.environ.get("EMAIL_PORT", "587"))
 EMAIL_USE_TLS = os.environ.get("EMAIL_USE_TLS", "True").lower() in (
