@@ -97,12 +97,17 @@
   <code>EMAIL_HOST_PASSWORD</code> (free Gmail App Password) in the
   Render Environment and they will go out.</p>
   {% endif %}
-  <table><tr><th>Customer</th><th>Gmail</th><th>Total baki</th><th>Paid</th><th>Due</th><th>Status</th></tr>
+  <form method="post" action="{% url 'send_pending_emails' %}">
+    {% csrf_token %}
+    <button type="submit">📨 Send pending emails now</button>
+  </form>
+  <table><tr><th>Customer</th><th>Gmail</th><th>Total baki</th><th>Paid</th><th>Due</th><th>Status</th><th>Last error</th></tr>
   {% for s in pending_emails %}
   <tr><td>{{ s.customer.first_name }}</td>
       <td>{{ s.to_email|default:"Gmail not saved" }}</td>
       <td>৳{{ s.total_baki }}</td><td class="paid">৳{{ s.total_paid }}</td>
-      <td class="due">৳{{ s.due }}</td><td>{{ s.get_status_display }}</td></tr>
+      <td class="due">৳{{ s.due }}</td><td>{{ s.get_status_display }}</td>
+      <td>{{ s.error|default:"—" }}</td></tr>
   {% endfor %}</table>
 </div>
 {% endif %}
