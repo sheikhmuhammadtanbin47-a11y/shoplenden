@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Delete customer — ShopPulse{% endblock %}
+{% block content %}
+<div class="card" style="border:2px solid #dc2626">
+  <h1>🗑️ Delete customer?</h1>
+  <p><b>{{ customer.first_name }}</b> · {{ customer.mobile }} ·
+  {{ customer.email }}</p>
+  <p>Due now: <b class="due">৳{{ due }}</b> · Total baki
+  ৳{{ total_baki }} · Paid ৳{{ total_paid }}</p>
+  <p class="muted">This removes the customer from your active
+  list. Their audit record and full history stay archived in the
+  system — never erased, so nobody can hide a false hisab.</p>
+  <form method="post">
+    {% csrf_token %}
+    <input type="hidden" name="confirm" value="yes">
+    <button type="submit" style="background:#dc2626;color:#fff;width:100%">
+      Yes, delete {{ customer.first_name }}</button>
+  </form>
+  <p><a class="btn btn-ghost" href="{% url 'customer_detail' customer.pk %}"
+        style="width:100%;text-align:center">No, keep this customer</a></p>
+</div>
+{% endblock %}

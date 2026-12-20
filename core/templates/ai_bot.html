@@ -30,8 +30,9 @@
 <div class="chat-window">
   <div class="chat-head">
     <h1>🤖 AI Assistant</h1>
-    <span class="muted">{{ shop.name }} — ask anything about your
-    shop, get the list right away. No searching around.</span>
+    <span class="muted">{{ shop.name }} — ask anything, or tell me
+    to write hisab: "Rahim chal 2kg 100 taka nise",
+    "Rahim 500 taka shod dise". I write it, email goes itself.</span>
     <span class="spacer"></span>
     <form method="post">
       {% csrf_token %}
@@ -44,9 +45,10 @@
     <div class="bubble assistant">Assalamu alaikum! Ask me anything about your shop — for example:
 • Who owes baki? Give me the list
 • Alarm list (over 30 days and over ৳1000)
-• Who has not Accepted yet?
 • Today's collection how much?
 • How much does Rahim owe? (name or mobile number)
+✍️ Write hisab: "Rahim chal 2kg 100 taka, dal 1kg 80 taka nise"
+✍️ "Rahim 500 taka shod dise" / "Rahim chal ferot dise 100 taka"
 Bangla, English or Banglish — যেভাবে খুশি জিজ্ঞেস করুন।</div>
     {% endif %}
     {% for turn in history %}
@@ -56,7 +58,6 @@ Bangla, English or Banglish — যেভাবে খুশি জিজ্ঞ�
   <div class="quick-asks">
     <button type="button" data-ask="Who owes baki? Give me the list">💰 Who owes?</button>
     <button type="button" data-ask="Alarm list dao">🚨 Alarm list</button>
-    <button type="button" data-ask="Who has not Accepted yet? Pending list">⏳ Not accepted</button>
     <button type="button" data-ask="Ajke koto collection hoise?">📅 Today</button>
     <button type="button" data-ask="Disputed list dao">⚠️ Disputed</button>
   </div>
@@ -64,7 +65,9 @@ Bangla, English or Banglish — যেভাবে খুশি জিজ্ঞ�
     {% csrf_token %}
     <input name="question" id="chatQuestion" value="" autofocus
            autocomplete="off"
-           placeholder="Ask about your shop… (Bangla / English / Banglish)">
+           placeholder="Ask, or tell hisab… (Bangla / English / Banglish)">
+    <button type="button" id="micBtn" class="btn-ghost"
+            title="Voice input">🎤</button>
     <button type="submit">Ask</button>
   </form>
 </div>
@@ -82,6 +85,23 @@ Bangla, English or Banglish — যেভাবে খুশি জিজ্ঞ�
       form.requestSubmit();
     });
   });
+  const mic = document.getElementById('micBtn');
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (mic && SR) {
+    mic.addEventListener('click', () => {
+      const rec = new SR();
+      rec.lang = 'bn-BD';
+      rec.interimResults = false;
+      mic.textContent = '🔴';
+      rec.onresult = e => {
+        input.value = e.results[0][0].transcript;
+        mic.textContent = '🎤';
+        input.focus({preventScroll: true});
+      };
+      rec.onerror = rec.onend = () => { mic.textContent = '🎤'; };
+      rec.start();
+    });
+  } else if (mic) { mic.style.display = 'none'; }
   let plainFallback = false;
   form.addEventListener('submit', async ev => {
     if (plainFallback) return;  // normal full-page POST

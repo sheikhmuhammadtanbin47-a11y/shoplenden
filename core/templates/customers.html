@@ -17,24 +17,23 @@
     <div class="muted">Total baki taken</div></div>
   <div class="card"><div class="big">৳{{ totals.total_paid }}</div>
     <div class="muted">Total paid (shod)</div></div>
-  <div class="card"><div class="big">৳{{ totals.pending_due }}</div>
-    <div class="muted">Pending Accept</div></div>
 </div>
 <div class="card">
   <table><tr><th>Name</th><th>Mobile</th><th>Gmail</th><th>Password</th><th>Total baki</th><th>Paid</th><th>Due</th><th>Quick</th></tr>
   {% for r in rows %}
   <tr data-search-row="{{ r.customer.first_name }} {{ r.customer.mobile }}"
-      class="{% if r.alarm %}row-alarm{% elif r.overdue %}row-overdue{% elif r.not_accepted_count %}row-pending{% endif %}">
+      class="{% if r.alarm %}row-alarm{% elif r.overdue %}row-overdue{% endif %}">
     <td><a href="{% url 'customer_detail' r.customer.pk %}">{{ r.customer.first_name }}</a>
         {% if r.alarm %}<span class="badge badge-alarm">🚨 Alarm {{ r.alarm_age_days }}d</span>
         {% elif r.overdue %}<span class="badge badge-overdue">Overdue {{ r.alarm_age_days }}d</span>{% endif %}
-        {% if r.not_accepted_count %}<span class="badge">⏳ {{ r.not_accepted_count }} pending</span>{% endif %}</td>
+</td>
     <td>{{ r.customer.mobile }}</td>
     <td>{{ r.customer.email|default:"—" }}</td>
     <td>{% if r.customer.password_set %}✅ set{% else %}⏳ not set yet{% endif %}</td>
     <td>৳{{ r.total_baki }}</td><td class="paid">৳{{ r.total_paid }}</td>
     <td class="due">৳{{ r.due }}</td>
-    <td>{% if r.due > 0 %}
+    <td><a class="btn btn-ghost" href="{% url 'history' %}?q={{ r.customer.mobile }}">📜 History</a>
+      {% if r.due > 0 %}
       <form method="post" action="{% url 'customer_detail' r.customer.pk %}"
             data-offline-form data-customer-id="{{ r.customer.pk }}">
         {% csrf_token %}

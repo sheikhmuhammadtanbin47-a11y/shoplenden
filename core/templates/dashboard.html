@@ -37,51 +37,89 @@
     <div class="muted">Returned today</div></div>
   <div class="card"><div class="big">{{ customer_count }}</div>
     <div class="muted">Customers</div></div>
-  <div class="card"><div class="big">৳{{ total_pending }}</div>
-    <div class="muted">Pending — not yet Accepted by customers</div></div>
 </div>
+
+<!-- Referral ID: customers join only with this + your Accept -->
+<div class="card" id="referral">
+  <h2>🔑 Your referral ID: <span id="referral-code">{{ referral_code }}</span></h2>
+  <p class="muted">Give this ID (or the join link) to your customer.
+  They enter it with their name, mobile and Gmail, and the request
+  comes to you. <b>Nobody becomes your customer until you Accept</b>
+  — nobody can frame you or a customer. After Accept, they set
+  their own password and see only their due + history.</p>
+  <p>Join link: <a href="{{ join_url }}">{{ join_url }}</a></p>
+  <button type="button" class="btn-green" id="copy-referral">📋 Copy referral ID + link</button>
+  <button type="button" id="share-referral">📤 Share</button>
+  <span class="muted" id="referral-copied"></span>
+</div>
+<script>
+(function () {
+  var text = "Join {{ shop.name|escapejs }} on ShopPulse. " +
+    "Referral ID: {{ referral_code }}  Link: {{ join_url }}";
+  var copied = document.getElementById("referral-copied");
+  document.getElementById("copy-referral").addEventListener(
+    "click", function () {
+      if (navigator.clipboard) {
+        navigator.clipboard.writeText(text).then(function () {
+          copied.textContent = "Copied ✅";
+        });
+      }
+    });
+  document.getElementById("share-referral").addEventListener(
+    "click", function () {
+      if (navigator.share) {
+        navigator.share({title: "ShopPulse join", text: text,
+                         url: "{{ join_url }}"});
+      } else if (navigator.clipboard) {
+        navigator.clipboard.writeText(text).then(function () {
+          copied.textContent = "Copied ✅ — paste it anywhere to share";
+        });
+      }
+    });
+})();
+</script>
+
+{% if join_requests %}
+<div class="card" id="join-requests" style="border:2px solid #16a34a">
+  <h2>🙋 Join requests waiting for your Accept ({{ join_requests|length }})</h2>
+  <p class="muted">These people entered your referral ID. Accept only
+  if you know them — Accept makes their customer account, Reject
+  makes nothing.</p>
+  <table><tr><th>Name</th><th>Mobile</th><th>Gmail</th><th>When</th><th></th></tr>
+  {% for jr in join_requests %}
+  <tr><td>{{ jr.name }}</td><td>{{ jr.mobile }}</td><td>{{ jr.email }}</td>
+      <td>{{ jr.created_at|date:"d M, h:i A" }}</td>
+      <td>
+        <form method="post" action="{% url 'join_request_accept' jr.pk %}" style="display:inline">
+          {% csrf_token %}
+          <button type="submit" class="btn-green">✅ Accept</button>
+        </form>
+        <form method="post" action="{% url 'join_request_reject' jr.pk %}" style="display:inline">
+          {% csrf_token %}
+          <button type="submit" class="btn-ghost">✖ Reject</button>
+        </form>
+      </td></tr>
+  {% endfor %}</table>
+</div>
+{% endif %}
 
 <!-- Auto needs-attention strip: everything important, one glance -->
 <div class="attention" style="margin:14px 0">
   <a href="{% url 'ai_bot' %}">🤖 Ask AI Assistant</a>
+  {% if join_requests %}<a class="hot" href="#join-requests">🙋 Join requests: {{ join_requests|length }}</a>{% endif %}
   {% if alarm_rows %}<a class="hot" href="#alarm">🚨 Alarm: {{ alarm_rows|length }}</a>{% endif %}
-  {% if not_accepted_count %}<a class="warm" href="#reminders">⏳ Not accepted: {{ not_accepted_count }}</a>{% endif %}
+  <a href="{% url 'history' %}">📜 History search</a>
   {% if disputed_count %}<a class="hot" href="#disputed">⚠️ Disputed: {{ disputed_count }}</a>{% endif %}
   {% if pending_emails %}<a href="#pending-emails">✉️ Emails waiting: {{ pending_emails|length }} (auto)</a>{% endif %}
 </div>
 
-{% if not_accepted %}
-<div class="card" id="reminders" style="border:2px solid #f59e0b">
-  <h2>⏳ Reminder list — not accepted yet ({{ not_accepted_count }})</h2>
-  <p class="muted">These entries are Pending until the customer taps
-  Accept in the app. They are not final due yet. Oldest first —
-  remind these customers when they come. Their daily summary email
-  also reminds them automatically.</p>
-  <table><tr><th>Customer</th><th>Mobile</th><th>Waiting</th><th>Entries</th><th>Pending amount</th></tr>
-  {% for g in reminder_rows %}
-  <tr><td><a href="{% url 'customer_detail' g.customer.pk %}">{{ g.customer.first_name }}</a></td>
-      <td>{{ g.customer.mobile }}</td>
-      <td>{% if g.waiting_days >= 3 %}<span class="badge badge-overdue">{{ g.waiting_days }} days</span>{% else %}{{ g.waiting_days }} days{% endif %}</td>
-      <td>{{ g.count }}</td><td>৳{{ g.amount }}</td></tr>
-  {% endfor %}</table>
-  <details><summary class="muted">All pending entries</summary>
-  <table><tr><th>Customer</th><th>Mobile</th><th>Type</th><th>Item</th><th>Amount</th><th>When</th></tr>
-  {% for e in not_accepted %}
-  <tr><td><a href="{% url 'customer_detail' e.customer.pk %}">{{ e.customer.first_name }}</a></td>
-      <td>{{ e.customer.mobile }}</td><td>{{ e.get_kind_display }}</td>
-      <td>{{ e.item }}{{ e.note }}</td><td>৳{{ e.amount }}</td>
-      <td>{{ e.created_at|date:"d M, h:i A" }}</td></tr>
-  {% endfor %}</table>
-  </details>
-</div>
-{% endif %}
-
 {% if disputed_entries %}
 <div class="card" id="disputed" style="border:2px solid #dc2626">
   <h2>🚨 Disputed by customers ({{ disputed_entries|length }})</h2>
-  <p class="muted">Frozen entries — customer says these are wrong.
-  Records are never deleted. Talk to the customer, then Withdraw if
-  it was a mistake.</p>
+  <p class="muted">Frozen entries — customer reported these as wrong (no Accept
+  needed for normal entries). Records are never deleted or edited.
+  Talk to the customer; correct with a return/adjustment, or
+  Withdraw a disputed entry — the record stays in history.</p>
   <table><tr><th>Customer</th><th>Type</th><th>Item</th><th>Amount</th><th>When</th></tr>
   {% for e in disputed_entries %}
   <tr><td><a href="{% url 'customer_detail' e.customer.pk %}">{{ e.customer.first_name }}</a></td>
@@ -137,15 +175,16 @@
   <table><tr><th>Name</th><th>Mobile</th><th>Total baki</th><th>Paid</th><th>Due</th><th>Quick</th></tr>
   {% for r in rows %}
   <tr data-search-row="{{ r.customer.first_name }} {{ r.customer.mobile }}"
-      class="{% if r.alarm %}row-alarm{% elif r.overdue %}row-overdue{% elif r.not_accepted_count %}row-pending{% endif %}">
+      class="{% if r.alarm %}row-alarm{% elif r.overdue %}row-overdue{% endif %}">
     <td><a href="{% url 'customer_detail' r.customer.pk %}">{{ r.customer.first_name }}</a>
         {% if r.alarm %}<span class="badge badge-alarm">🚨 Alarm {{ r.alarm_age_days }}d</span>
         {% elif r.overdue %}<span class="badge badge-overdue">Overdue {{ r.alarm_age_days }}d</span>{% endif %}
-        {% if r.not_accepted_count %}<span class="badge">⏳ {{ r.not_accepted_count }} pending</span>{% endif %}</td>
+</td>
     <td>{{ r.customer.mobile }}</td>
     <td>৳{{ r.total_baki }}</td><td class="paid">৳{{ r.total_paid }}</td>
     <td class="due">৳{{ r.due }}</td>
-    <td>{% if r.due > 0 %}
+    <td><a class="btn btn-ghost" href="{% url 'history' %}?q={{ r.customer.mobile }}">📜 History</a>
+      {% if r.due > 0 %}
       <form method="post" action="{% url 'customer_detail' r.customer.pk %}"
             data-offline-form data-customer-id="{{ r.customer.pk }}">
         {% csrf_token %}

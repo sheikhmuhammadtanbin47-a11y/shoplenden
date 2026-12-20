@@ -1,0 +1,111 @@
+{% extends "base.html" %}
+{% block title %}History — ShopPulse{% endblock %}
+{% block content %}
+<h1>📜 History</h1>
+{% if is_customer %}<div class="card">
+  <div style="display:flex;gap:12px;flex-wrap:wrap">
+    <form method="get" style="flex:1;min-width:220px">
+      <label>🔍 Search your history</label>
+      <div style="display:flex;gap:8px">
+        <input name="q" value="{{ query }}" placeholder="chal / dal / payment...">
+        <button type="submit">Search</button>
+      </div>
+    </form>
+    <form method="post" action="{% url 'referral_switch' %}" style="flex:1;min-width:220px">
+      {% csrf_token %}
+      <input type="hidden" name="next" value="history">
+      <label>🏪 Shop referral ID — see that shop's baki khata (no logout)</label>
+      <div style="display:flex;gap:8px">
+        <input name="referral_code" inputmode="numeric" autocomplete="off"
+               placeholder="Referral ID, e.g. 123">
+        <button type="submit" class="btn-green">Open shop</button>
+      </div>
+    </form>
+  </div>
+  <p class="muted">Joined that shop already? Its baki khata opens
+  right here. New shop? A join request goes to that shopkeeper —
+  they Accept first, then the same referral ID opens it.</p>
+</div>
+{% endif %}
+{% if is_customer and shops %}
+<div class="card">
+  <p class="muted">Switch shop — each shop's history is separate:</p>
+  {% for sh in shops %}
+  <a class="btn {% if shop and sh.pk == shop.pk %}btn-green{% else %}btn-ghost{% endif %}"
+     href="{% url 'history' %}?shop={{ sh.pk }}">{{ sh.name }}</a>
+  {% endfor %}
+</div>
+{% endif %}
+{% if not is_customer %}
+<div class="card">
+  <form method="get">
+    <label>🔍 Search customer by name or mobile number — their full
+    history will show below</label>
+    <input name="q" value="{{ query }}" data-quick-search autofocus
+           placeholder="Rahim / 017...">
+    <button type="submit">Search history</button>
+    {% if query %}<a class="btn btn-ghost" href="{% url 'history' %}">Clear</a>{% endif %}
+  </form>
+  {% if query and not customer %}
+    {% if matches %}
+    <p class="muted">More than one customer matches — tap the right one:</p>
+    <table><tr><th>Name</th><th>Mobile</th><th></th></tr>
+    {% for c in matches %}
+    <tr><td>{{ c.first_name }}</td><td>{{ c.mobile }}</td>
+        <td><a class="btn btn-green" href="{% url 'history' %}?q={{ c.mobile }}">📜 History</a></td></tr>
+    {% endfor %}</table>
+    {% else %}
+    <p class="muted">No customer found with “{{ query }}”.</p>
+    {% endif %}
+  {% endif %}
+</div>
+{% endif %}
+{% if customer %}
+<div class="card">
+  <h2>{{ customer.first_name }} <span class="muted">· {{ customer.mobile }}</span></h2>
+  <div class="grid">
+    <div><div class="big">৳{{ due }}</div><div class="muted">Due now (baki)</div></div>
+    <div><div class="big">৳{{ total_baki }}</div><div class="muted">Total baki taken</div></div>
+    <div><div class="big">৳{{ total_paid }}</div><div class="muted">Total paid (shod)</div></div>
+    <div><div class="big">৳{{ total_returned }}</div><div class="muted">Total returned</div></div>
+  </div>
+  {% if not is_customer %}
+  <p><a class="btn btn-green" href="{% url 'customer_detail' customer.pk %}">Open account</a></p>
+  {% elif customer.shop %}
+  <p class="muted">🏪 {{ customer.shop.name }} · Shopkeeper:
+  {{ customer.shop.owner_name }} · 📱 {{ customer.shop.mobile }}
+  · ✉️ {{ customer.shop.email }}</p>
+  {% endif %}
+</div>
+<div class="card" id="history">
+  <h2>📜 Full history — date-wise</h2>
+  <p class="muted">When, what was taken, what was paid, what was
+  returned. Returned items are crossed out.</p>
+  {% regroup history by date as days %}
+  {% for day in days %}
+  <h3>{{ day.grouper|date:"d M Y" }}</h3>
+  <table><tr><th>Time</th><th>Type</th><th>Item / Note</th><th>Amount</th><th>Due after</th></tr>
+  {% for h in day.list %}
+  <tr>
+    <td>{{ h.entry.created_at|date:"h:i A" }}</td>
+    <td>{% if h.entry.kind == 'baki' %}<span class="due">Baki</span>
+        {% elif h.entry.kind == 'return' %}<span class="paid">↩ Return</span>
+        {% else %}<span class="paid">Payment</span>{% endif %}
+        {% if h.entry.status == 'disputed' %}<span class="badge badge-alarm">Disputed</span>{% endif %}</td>
+    <td class="{% if h.entry.is_returned %}returned{% endif %}">
+      {{ h.entry.item }}{{ h.entry.note }}
+      {% if h.entry.is_returned %}<span class="badge badge-ret">Returned</span>
+      {% elif h.entry.is_partly_returned %}<span class="badge">Partly returned ৳{{ h.entry.returned_amount }}</span>{% endif %}
+    </td>
+    <td class="{% if h.entry.is_returned %}returned{% endif %}">৳{{ h.entry.amount }}</td>
+    <td class="due">৳{{ h.balance_after }}</td>
+  </tr>
+  {% endfor %}</table>
+  {% empty %}
+  <p class="muted">No entries yet.</p>
+  {% endfor %}
+</div>
+{% elif not query and not is_customer %}
+<p class="muted">Search a customer above to see their full history.</p>
+{% endif %}
+{% endblock %}

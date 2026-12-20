@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Join your shop — ShopPulse{% endblock %}
+{% block content %}
+<div class="card" style="max-width:440px;margin:40px auto">
+  <h1>🛒 Join your shop</h1>
+  {% if sent_shop %}
+  <div class="msg success">✅ Your join request was sent to
+  <b>{{ sent_shop.name }}</b>.</div>
+  <p>The shopkeeper must <b>Accept</b> your request first. Nobody can
+  join a shop without the shopkeeper's approval — this keeps both
+  you and the shopkeeper safe from fraud.</p>
+  <p class="muted">After the shopkeeper Accepts, come back to the
+  <a href="{% url 'login' %}">login page</a>, enter your mobile
+  number under “First time customer?” and set your own password.
+  Then you can see your due and history.</p>
+  {% else %}
+  <p class="muted">Enter your shopkeeper's <b>referral ID</b> with
+  your own name, mobile number and Gmail. Your request goes to the
+  shopkeeper — your account becomes active only after they Accept
+  it. Already a customer at another shop? Use the same mobile
+  number — one account can join many shops, and you switch between
+  them to see each shop's due separately.</p>
+  {% if error %}<div class="msg error">{{ error }}</div>{% endif %}
+  <form method="post">
+    {% csrf_token %}
+    <label>Shopkeeper referral ID (short, 3 digits)</label>
+    <input name="referral_code" value="{{ code }}" required
+           autocapitalize="characters" placeholder="123">
+    <label>Your name</label>
+    <input name="name" required autocomplete="name">
+    <label>Your mobile number</label>
+    <input name="mobile" inputmode="tel" required
+           placeholder="01XXXXXXXXX">
+    <label>Your Gmail (required)</label>
+    <input name="email" type="email" required
+           placeholder="you@gmail.com">
+    <button type="submit" style="width:100%">Send join request</button>
+  </form>
+  <p class="muted">Already accepted, or the shopkeeper created your
+  ID? <a href="{% url 'login' %}">Log in / set your password</a>.</p>
+  {% endif %}
+</div>
+{% endblock %}

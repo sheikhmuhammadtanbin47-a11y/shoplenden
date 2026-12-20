@@ -57,9 +57,11 @@ tr.row-pending{background:rgba(59,130,246,.08)}
     {% if user.is_shop_side %}
     <a href="{% url 'dashboard' %}">Dashboard</a>
     <a href="{% url 'customers' %}">Customers</a>
+    <a href="{% url 'history' %}">📜 History</a>
     <a href="{% url 'ai_bot' %}">🤖 AI Assistant</a>
     {% else %}
     <a href="{% url 'my_account' %}">My Account</a>
+    <a href="{% url 'history' %}">📜 History</a>
     {% endif %}
     <span class="muted">{{ user.first_name|default:user.username }}{% if user.shop %} · {{ user.shop.name }}{% endif %}</span>
     <a href="{% url 'logout' %}">Log out</a>
@@ -147,12 +149,91 @@ async function syncQueue() {
   } catch (e) { /* still offline; keep queue */ }
   updateNetbar();
 }
+// ---- Offline entry box: ONE box, two columns — left items
+// (chal 2kg / dal 1kg), right prices (100 / 80). Press Total: only
+// the numbers sum. Pure JS, so it works with no MB/wifi and no AI;
+// offline it queues and syncs when internet returns. Line counts
+// differing = warning, nothing saved — money is never guessed.
+const BANGLA_DIGITS = {'০':'0','১':'1','২':'2','৩':'3','৪':'4',
+                       '৫':'5','৬':'6','৭':'7','৮':'8','৯':'9'};
+function priceNumber(raw) {
+  const text = String(raw).replace(/[০-৯]/g, d => BANGLA_DIGITS[d])
+    .toLowerCase().replace(/৳|,|taka|tk|টাকা/g, '').trim();
+  const value = parseFloat(text);
+  return (text !== '' && !isNaN(value) && value > 0 &&
+          String(value) === String(Number(text))) ? value : null;
+}
+function parseTwoColumn(form) {
+  const lines = name => (form.querySelector(`[name=${name}]`).value || '')
+    .split('\n').map(s => s.trim()).filter(Boolean);
+  const items = lines('items_text'), prices = lines('prices_text');
+  if (!items.length && !prices.length)
+    return {error: 'Write the items on the left and each price on ' +
+                   'the right, then press Total.'};
+  if (items.length !== prices.length)
+    return {error: `⚠️ Lines do not match: ${items.length} item ` +
+      `line(s) on the left, ${prices.length} price line(s) on the ` +
+      'right. Every item needs its own price line — nothing saved.'};
+  const parsed = [];
+  for (let i = 0; i < items.length; i++) {
+    const price = priceNumber(prices[i]);
+    if (price === null)
+      return {error: `⚠️ '${prices[i]}' is not a price number. ` +
+                     'Write only numbers in the right box — ' +
+                     'nothing saved.'};
+    parsed.push({item: items[i], amount: price});
+  }
+  return {items: parsed,
+          total: parsed.reduce((s, x) => s + x.amount, 0)};
+}
+document.querySelectorAll('form[data-two-column]').forEach(form => {
+  const update = () => {
+    const result = parseTwoColumn(form);
+    const totalEl = form.querySelector('.two-column-total');
+    const warnEl = form.querySelector('.two-column-warn');
+    if (totalEl) totalEl.textContent = result.total || 0;
+    if (warnEl) {
+      const show = result.error &&
+        (form.querySelector('[name=items_text]').value.trim() ||
+         form.querySelector('[name=prices_text]').value.trim());
+      warnEl.style.display = show ? 'block' : 'none';
+      warnEl.textContent = show ? result.error : '';
+    }
+  };
+  form.addEventListener('input', update);
+  update();
+});
 // Baki / payment forms: queue when offline.
 document.querySelectorAll('form[data-offline-form]').forEach(form => {
   form.addEventListener('submit', ev => {
+    const fd = new FormData(form);
+    if (form.hasAttribute('data-two-column')) {
+      const result = parseTwoColumn(form);
+      if (result.error) {  // mismatch: warn, never guess money
+        ev.preventDefault();
+        const warnEl = form.querySelector('.two-column-warn');
+        if (warnEl) { warnEl.style.display = 'block';
+                      warnEl.textContent = result.error; }
+        alert(result.error);
+        return;
+      }
+      if (navigator.onLine) return;  // server sums + saves + emails
+      ev.preventDefault();
+      const queue = loadQueue();
+      queue.entries.push({
+        client_uuid: newUuid(), customer_id: form.dataset.customerId,
+        kind: 'baki', amount: result.total, items: result.items,
+        item: result.items.map(x => `${x.item} — ৳${x.amount}`).join('; '),
+        note: '', created_at: new Date().toISOString(),
+      });
+      saveQueue(queue); form.reset(); updateNetbar();
+      alert(`Total ৳${result.total} saved offline on this phone. ` +
+            'It will sync and email the customer automatically ' +
+            'the moment internet comes back.');
+      return;
+    }
     if (navigator.onLine) return;
     ev.preventDefault();
-    const fd = new FormData(form);
     const queue = loadQueue();
     const names = fd.getAll('item_name'), amounts = fd.getAll('item_amount');
     const items = names.map((n, i) => ({item: n, amount: amounts[i]}))

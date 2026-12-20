@@ -2,15 +2,66 @@
 {% block title %}My Account — ShopPulse{% endblock %}
 {% block content %}
 <h1>My Account</h1>
-<p class="muted">{{ user.first_name }} · {{ user.mobile }}
-  {% if user.shop %}· {{ user.shop.name }}{% endif %}</p>
-{% if due > 0 or not_accepted_count %}
+<p class="muted">{{ user.first_name }} · {{ user.mobile }}</p>
+<div class="card">
+  <div style="display:flex;gap:12px;flex-wrap:wrap">
+    <form method="get" style="flex:1;min-width:220px">
+      <label>🔍 Search your history</label>
+      <div style="display:flex;gap:8px">
+        <input name="q" value="{{ query }}" placeholder="chal / dal / payment...">
+        <button type="submit">Search</button>
+      </div>
+    </form>
+    <form method="post" action="{% url 'referral_switch' %}" style="flex:1;min-width:220px">
+      {% csrf_token %}
+      <input type="hidden" name="next" value="my_account">
+      <label>🏪 Shop referral ID — see that shop's baki khata (no logout)</label>
+      <div style="display:flex;gap:8px">
+        <input name="referral_code" inputmode="numeric" autocomplete="off"
+               placeholder="Referral ID, e.g. 123">
+        <button type="submit" class="btn-green">Open shop</button>
+      </div>
+    </form>
+  </div>
+  <p class="muted">Joined that shop already? Its baki khata opens
+  right here. New shop? A join request goes to that shopkeeper —
+  they Accept first, then the same referral ID opens it.</p>
+</div>
+{% if shops %}
+<div class="card">
+  <h2>🏪 My shops — switch anytime</h2>
+  <p class="muted">You can join many shops with one account. Each
+  shop's due and history is separate — tap a shop to see that
+  shop's hisab.</p>
+  <div class="grid">
+  {% for r in shop_rows %}
+    <a class="btn {% if shop and r.shop.pk == shop.pk %}btn-green{% else %}btn-ghost{% endif %}"
+       href="{% url 'my_account' %}?shop={{ r.shop.pk }}">
+       {{ r.shop.name }} — due ৳{{ r.due }}</a>
+  {% endfor %}
+  </div>
+  <p><a class="btn" href="{% url 'join_shop' %}">➕ Join another
+  shop with its referral ID</a></p>
+</div>
+{% endif %}
+{% if shop %}
+<div class="card">
+  <p>🏪 <b>{{ shop.name }}</b><br>
+  Shopkeeper: {{ shop.owner_name }} · 📱 {{ shop.mobile }}
+  · ✉️ {{ shop.email }}</p>
+  <p class="muted">Every baki/payment proof email comes to your
+  Gmail automatically with shop name, shopkeeper Gmail, items,
+  amount and time. You do not need to do anything — just see your
+  due and history. If anything looks wrong, contact the shopkeeper
+  above and keep the proof email.</p>
+  <p><a class="btn" href="{% url 'history' %}">📜 My History — see everything</a></p>
+</div>
+{% endif %}
+{% if due > 0 %}
 <div class="card" style="border:2px solid #f59e0b">
   <h2>🔔 Reminder</h2>
-  {% if due > 0 %}<p>Your due at {{ user.shop.name }} is
+  {% if due > 0 %}<p>Your due at {{ shop.name }} is
   <b class="due">৳{{ due }}</b>. Please pay when you can — thank you.</p>{% endif %}
-  {% if not_accepted_count %}<p>{{ not_accepted_count }} entr{{ not_accepted_count|pluralize:"y,ies" }}
-  waiting for your Accept below — one tap and it is done.</p>{% endif %}
 </div>
 {% elif due == 0 %}
 <div class="card" style="border:2px solid #22c55e">
@@ -23,43 +74,14 @@
   <div class="card"><div class="big">৳<span data-live="total_paid">{{ total_paid }}</span></div>
     <div class="muted">Total paid (shod)</div></div>
   <div class="card"><div class="big">৳<span data-live="total_baki">{{ total_baki }}</span></div>
-    <div class="muted">Total baki taken (confirmed)</div></div>
+    <div class="muted">Total baki taken</div></div>
   <div class="card"><div class="big">৳{{ total_returned }}</div>
     <div class="muted">Total returned</div></div>
-  <div class="card"><div class="big">৳{{ pending_due }}</div>
-    <div class="muted">Pending — waiting for your Accept ({{ not_accepted_count }})</div></div>
 </div>
-{% if pending_entries %}
-<div class="card" style="border:2px solid #f59e0b">
-  <h2>⏳ Please check — Accept or Dispute (one tap)</h2>
-  <p class="muted">The shop wrote these entries. Tap <b>Accept</b> if
-  correct — only then it becomes final. Tap <b>Dispute</b> if wrong;
-  it will freeze and the shopkeeper will see it. You can do this
-  later at home, no hurry. A proof email with shop name and
-  shopkeeper Gmail was sent to your Gmail automatically.</p>
-  <form method="post" action="{% url 'entry_accept_all' %}">
-    {% csrf_token %}
-    <button type="submit" class="btn-green" style="width:100%">
-      ✅ Accept all ({{ not_accepted_count }}) — one tap</button>
-  </form>
-  {% for e in pending_entries %}
-  <div class="card">
-    <p><b>{% if e.kind == 'baki' %}Baki{% elif e.kind == 'return' %}↩ Return{% else %}Payment{% endif %}
-    ৳{{ e.amount }}</b> · {{ e.shop.name }} ·
-    {{ e.created_at|date:"d M Y, h:i A" }}<br>
-    {{ e.item }}{{ e.note }}</p>
-    <form method="post" action="{% url 'entry_accept' e.pk %}" style="display:inline">
-      {% csrf_token %}<button type="submit" class="btn-green">✅ Accept</button>
-    </form>
-    <form method="post" action="{% url 'entry_dispute' e.pk %}" style="display:inline">
-      {% csrf_token %}<button type="submit">🚨 Dispute — this is wrong</button>
-    </form>
-  </div>
-  {% endfor %}
-</div>
-{% endif %}
-<div class="card">
-  <h2>Your history (never deleted)</h2>
+<div class="card" id="history">
+  <h2>📜 Your history — date-wise (never deleted)</h2>
+  <p class="muted">View only. Wrong entry? Contact the shopkeeper
+  and keep your proof email — history can never be changed.</p>
   <table><tr><th>When</th><th>Type</th><th>Item / Note</th><th>Amount</th><th>Status</th><th>Due after</th></tr>
   {% for h in history %}
   <tr>

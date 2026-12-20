@@ -17,10 +17,15 @@
            required>
     <button type="submit" style="width:100%">Log in</button>
   </form>
+  <p><a href="{% url 'forgot_password' %}">Forgot password?</a>
+  <span class="muted">— we will email a code to your Gmail.</span></p>
   <p><b>Shopkeeper?</b> <a href="{% url 'register_shop' %}">Create your
   shop account</a> with mobile number + Gmail.</p>
   <p class="muted">Customer? Your shopkeeper created your ID with your
   name and mobile number — log in here to see your due and payments.</p>
+  <p><b>New customer?</b> <a href="{% url 'join_shop' %}">Join with
+  your shopkeeper's referral ID</a> — the shopkeeper Accepts your
+  request, then you set your own password.</p>
   <hr style="border-color:#1e293b">
   <p><b>First time customer?</b></p>
   <p class="muted">Enter the mobile number your shopkeeper gave and

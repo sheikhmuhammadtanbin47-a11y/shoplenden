@@ -21,21 +21,52 @@ Password: {% if customer.password_set %}✅ set by customer{% else %}⏳ custome
   <div class="card"><div class="big">৳<span data-live="total_baki">{{ total_baki }}</span></div>
     <div class="muted">Total baki taken</div></div>
   <div class="card"><div class="big">৳<span data-live="total_paid">{{ total_paid }}</span></div>
-    <div class="muted">Total paid (shod, confirmed)</div></div>
+    <div class="muted">Total paid (shod)</div></div>
   <div class="card"><div class="big">৳{{ total_returned }}</div>
-    <div class="muted">Total returned (confirmed)</div></div>
-  <div class="card"><div class="big">৳{{ pending_due }}</div>
-    <div class="muted">Pending Accept ({{ not_accepted_count }}) · Disputed ৳{{ disputed_due }}</div></div>
+    <div class="muted">Total returned</div></div>
+  <div class="card"><div class="big">৳{{ disputed_due }}</div>
+    <div class="muted">Disputed by customer ({{ disputed_count }})</div></div>
 </div>
-<p class="muted">Anti-fraud: every entry you write stays <b>Pending</b>
-until the customer taps Accept in the app, and a proof email (shop
-name, your Gmail, items, amount, time) goes to the customer's Gmail.
-Confirmed due above counts Accepted entries only.</p>
+<p class="muted">Easy + safe: every entry is final immediately —
+no customer Accept needed, due updates instantly. A proof email
+(shop name, your Gmail, items, amount, time) goes to the customer's
+Gmail automatically on every entry. History can never be edited or
+deleted; corrections are return/adjustment entries only.</p>
 
-<p><a class="btn btn-green" href="#add-baki">➕ Add</a></p>
+<p><a class="btn btn-green" href="#add-baki">➕ Add</a>
+<a class="btn" href="#history">📜 History</a>
+<a class="btn btn-ghost" href="{% url 'history' %}?q={{ customer.mobile }}">📜 History search</a></p>
 <div class="grid">
   <div class="card" id="add-baki">
-    <h2>➕ Add — write what they took, then press Total</h2>
+    <h2>✍️ Write baki — one box, works offline (no MB/wifi needed)</h2>
+    <p class="muted">Left side: what they took, one item per line.
+    Right side: the price of each, one number per line. Press
+    <b>Total</b> — only the numbers are added up, the total joins the
+    old due, and the proof email goes to the customer automatically
+    (offline: saved on this phone, syncs + emails when internet
+    returns). No repeated Add, no AI needed.</p>
+    <form method="post" data-offline-form data-two-column
+          data-customer-id="{{ customer.pk }}">
+      {% csrf_token %}
+      <input type="hidden" name="kind" value="baki">
+      <div style="display:grid;grid-template-columns:1fr 110px;gap:10px">
+        <div>
+          <label>What they took (one per line)</label>
+          <textarea name="items_text" rows="5"
+            placeholder="chal 2kg&#10;dal 1kg&#10;lobon"></textarea>
+        </div>
+        <div>
+          <label>Price ৳ (one per line)</label>
+          <textarea name="prices_text" rows="5" inputmode="decimal"
+            placeholder="100&#10;80&#10;20"></textarea>
+        </div>
+      </div>
+      <p class="two-column-warn" style="display:none;color:#fca5a5;font-weight:700"></p>
+      <p class="big">Total: ৳<span class="two-column-total">0</span></p>
+      <button type="submit" style="width:100%">Total</button>
+    </form>
+    <hr style="border-color:#1e293b">
+    <h2>➕ Add — item by item (old way, still works)</h2>
     <p class="muted">Write each item and its price. Pressing
     <b>Total</b> adds the items up, adds the total to the old due,
     and emails the customer today's summary to their Gmail. Tomorrow
@@ -93,11 +124,12 @@ Confirmed due above counts Accepted entries only.</p>
   </div>
 </div>
 
-<div class="card">
-  <h2>Ledger history (never deleted)</h2>
+<div class="card" id="history">
+  <h2>📜 History — date-wise (never deleted, never edited)</h2>
   <p class="muted">Goods returned? Press <b>Return</b> on that item —
-  it will be crossed out here, due will reduce, and the customer
-  Accepts it in the app like every entry. Partial return is fine.</p>
+  it will be crossed out here and due will reduce immediately.
+  Partial return is fine. Wrong entry? Correct it with a
+  return/adjustment — history itself cannot be changed.</p>
   <table><tr><th>When</th><th>Type</th><th>Item / Note</th><th>Amount</th><th>Status</th><th>Due after</th><th></th></tr>
   {% for h in history %}
   <tr>
@@ -127,7 +159,7 @@ Confirmed due above counts Accepted entries only.</p>
         <button type="submit" class="btn-ghost">↩ Return full — one tap</button>
       </form>
       {% endif %}
-      {% if h.entry.status == 'pending' or h.entry.status == 'disputed' %}
+      {% if h.entry.status == 'disputed' %}
       <form method="post" action="{% url 'entry_withdraw' h.entry.pk %}">
         {% csrf_token %}<button type="submit" class="btn-ghost">Withdraw</button>
       </form>{% endif %}
@@ -135,5 +167,13 @@ Confirmed due above counts Accepted entries only.</p>
   </tr>
   {% empty %}<tr><td colspan="7" class="muted">No entries yet.</td></tr>
   {% endfor %}</table>
+</div>
+<div class="card">
+  <h2>🗑️ Delete customer</h2>
+  <p class="muted">Removes {{ customer.first_name }} from your
+  active customer list. The audit record and full history are kept
+  archived — never erased.</p>
+  <a class="btn" style="background:#dc2626;color:#fff"
+     href="{% url 'customer_delete' customer.pk %}">Delete customer</a>
 </div>
 {% endblock %}
