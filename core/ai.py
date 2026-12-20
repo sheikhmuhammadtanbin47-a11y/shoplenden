@@ -1,10 +1,11 @@
-"""ShopPulse AI assistant for the shopkeeper.
+"""ShopPulse AI assistant for the shopkeeper — full access.
 
-Ask anything shop-related — who owes baki, the 30-day/৳1000 alarm
-list, entries not yet Accepted, disputed entries, today's
-collection/baki/returns, one customer's account, total due — and
-the bot answers with separate lists from LIVE shop data, so the
-shopkeeper does not have to search around.
+Ask anything shop-related (who owes, alarm list, disputed, today,
+one customer) and get separate lists from LIVE shop data. Or TELL
+the AI to write the hisab: "Rahim chal 2kg 100 taka, dal 1kg 80
+taka nise" adds baki + proof email; "Rahim 500 taka shod dise"
+records payment; "ferot dise" records a return. Ambiguous
+customer or missing amount -> the AI asks, never guesses money.
 
 Free multi-provider chain (same as EduPulse): Gemini -> Groq ->
 OpenRouter -> Mistral. Keys come only from Render environment
@@ -44,10 +45,9 @@ SYSTEM_PROMPT = (
     "are not in the data. If the data does not contain the answer, "
     "say so clearly. Money is in taka (৳). "
     "Give separate clear lists when asked (who owes, alarm list, "
-    "not-accepted list, disputed list), one customer per line with "
-    "name, mobile and amount. Confirmed due counts only entries "
-    "the customer Accepted; Pending means written but not yet "
-    "Accepted; Disputed means the customer says it is wrong. "
+    "disputed list), one customer per line with name, mobile and "
+    "amount. Entries are final immediately (no customer Accept "
+    "step); Disputed means the customer says an entry is wrong. "
     "The alarm list (due older than 30 days and over ৳1000) is "
     "shopkeeper-only information. Be concise and friendly."
 )
@@ -57,7 +57,8 @@ SYSTEM_PROMPT = (
 BANGLISH_STRONG = set(
     "ajke ajker kara kar kake koto kokhon kothay keno kivabe ache "
     "ase nai hobe bolo bolen dekhao dao janai ekhn ekhon koreni "
-    "koreche hoise hoiche geche asche mot shob sob".split())
+    "koreche hoise hoiche geche asche mot shob sob shod sodh dise "
+    "nise ferot likho diyeche niyeche kinse".split())
 BANGLISH_WEAK = set("baki taka list customer dokan alarm pending".split())
 
 
@@ -89,10 +90,8 @@ def build_context(data):
     lines = [
         f"Shop: {data['shop_name']} (today: {data['date']})",
         f"Customers: {data['customer_count']}",
-        f"Total confirmed due till today (all customers): "
+        f"Total due till today (all customers): "
         f"{_money(data['total_due'])}",
-        f"Total pending (written, not yet Accepted): "
-        f"{_money(data['total_pending'])}",
         "",
         "TODAY:",
         f"- Collection (payments received today): "
@@ -100,7 +99,7 @@ def build_context(data):
         f"- New baki written today: {_money(data['today']['baki'])}",
         f"- Goods returned today: {_money(data['today']['returned'])}",
         "",
-        "CUSTOMERS WHO OWE (confirmed due, biggest first):",
+        "CUSTOMERS WHO OWE (biggest first):",
     ]
     owing = [c for c in data["customers"] if Decimal(str(c["due"])) > 0]
     owing.sort(key=lambda c: Decimal(str(c["due"])), reverse=True)
@@ -110,10 +109,9 @@ def build_context(data):
                 f"- {c['name']} ({c['mobile']}): due {_money(c['due'])}"
                 f" | total baki {_money(c['total_baki'])}, paid "
                 f"{_money(c['total_paid'])}, returned "
-                f"{_money(c['total_returned'])}, pending "
-                f"{_money(c['pending_due'])}")
+                f"{_money(c['total_returned'])}")
     else:
-        lines.append("- Nobody owes confirmed baki right now.")
+        lines.append("- Nobody owes baki right now.")
     lines += ["", "ALARM LIST (due older than 30 days AND over "
                   "৳1000, shopkeeper only):"]
     if data["alarm"]:
@@ -124,14 +122,6 @@ def build_context(data):
                 f"(since {c['oldest_unpaid_at']})")
     else:
         lines.append("- Alarm list is empty.")
-    lines += ["", "NOT ACCEPTED YET (Pending entries):"]
-    if data["not_accepted"]:
-        for e in data["not_accepted"]:
-            lines.append(
-                f"- {e['customer']} ({e['mobile']}): {e['kind']} "
-                f"{_money(e['amount'])} {e['item']} ({e['when']})")
-    else:
-        lines.append("- Nothing pending.")
     lines += ["", "DISPUTED BY CUSTOMERS (frozen entries):"]
     if data["disputed"]:
         for e in data["disputed"]:
@@ -147,9 +137,7 @@ def build_context(data):
                 f"- {c['name']} ({c['mobile']}): due {_money(c['due'])}, "
                 f"total baki {_money(c['total_baki'])}, paid "
                 f"{_money(c['total_paid'])}, returned "
-                f"{_money(c['total_returned'])}, pending "
-                f"{_money(c['pending_due'])}, not accepted "
-                f"{c['not_accepted_count']}, disputed "
+                f"{_money(c['total_returned'])}, disputed "
                 f"{c['disputed_count']}")
     else:
         lines.append("- No customers yet.")
@@ -203,9 +191,6 @@ def _customer_answer(c, data, lang):
         + _money(c["total_paid"]),
         f"- " + ("ফেরত: " if lang == "bn" else "Returned: ")
         + _money(c["total_returned"]),
-        f"- " + ("Pending (Accept হয়নি): " if lang == "bn"
-                 else "Pending (not Accepted yet): ")
-        + _money(c["pending_due"]),
     ]
     if c.get("alarm"):
         lines.append(
@@ -255,19 +240,6 @@ def fallback_answer(question, data):
             f"- {e['customer']} ({e['mobile']}): {e['kind']} "
             f"{_money(e['amount'])} {e['item']} ({e['when']})"
             for e in data["disputed"]])
-    if _has(question, "pending", "not accepted", "accept koreni",
-            "accept করেনি", "accept হয়নি", "গ্রহণ করেনি"):
-        head = ("⏳ Not accepted yet (Pending list):" if bn
-                else "⏳ Not accepted yet (Pending entries):")
-        if not data["not_accepted"]:
-            return head + "\n" + ("সব Accept হয়ে গেছে, pending নাই।"
-                                  if bn else
-                                  "Everything is Accepted, "
-                                  "nothing pending.")
-        return "\n".join([head] + [
-            f"- {e['customer']} ({e['mobile']}): {e['kind']} "
-            f"{_money(e['amount'])} {e['item']} ({e['when']})"
-            for e in data["not_accepted"]])
     if _has(question, "today", "ajke", "ajker", "আজকে", "আজকের",
             "collection"):
         t = data["today"]
@@ -312,11 +284,12 @@ def fallback_answer(question, data):
             f"{_money(data['today']['collection'])}, নতুন বাকি: "
             f"{_money(data['today']['baki'])}\n"
             f"- 🚨 Alarm list: {len(data['alarm'])} জন\n"
-            f"- ⏳ Accept হয়নি: {len(data['not_accepted'])}টা\n"
             f"- 🚨 Disputed: {len(data['disputed'])}টা\n\n"
             "এভাবে জিজ্ঞেস করতে পারেন: \"কারা বাকি আছে list দাও\", "
             "\"alarm list দাও\", \"আজকে কত collection\", "
-            "\"Rahim-এর বাকি কত\", \"pending list দাও\"।")
+            "\"Rahim-এর বাকি কত\"।\n"
+            "হিসাব লিখতেও বলুন: \"Rahim chal 2kg 100 taka nise\", "
+            "\"Rahim 500 taka shod dise\"।")
     return (
         f"Current {data['shop_name']} summary:\n"
         f"- Total due: {_money(data['total_due'])} "
@@ -324,11 +297,11 @@ def fallback_answer(question, data):
         f"- Today: collection {_money(data['today']['collection'])}, "
         f"new baki {_money(data['today']['baki'])}\n"
         f"- 🚨 Alarm list: {len(data['alarm'])} customers\n"
-        f"- ⏳ Not accepted yet: {len(data['not_accepted'])} entries\n"
         f"- 🚨 Disputed: {len(data['disputed'])} entries\n\n"
         "Try asking: \"who owes baki, give the list\", \"alarm list\", "
-        "\"today's collection\", \"how much does Rahim owe\", "
-        "\"pending list\".")
+        "\"today's collection\", \"how much does Rahim owe\".\n"
+        "Or tell me to write hisab: \"Rahim chal 2kg 100 taka nise\", "
+        "\"Rahim 500 taka shod dise\".")
 
 
 # ------------------------------------------------------ provider chain
@@ -638,3 +611,270 @@ def answer_question(question, data, history=None,
     if show_diagnostics and diagnostics:
         answer += "\n\nDiagnostic: " + "; ".join(diagnostics) + "."
     return answer
+
+
+# ------------------------------------------- AI write actions (hisab)
+# Shopkeeper tells the AI, AI writes: baki / payment / return.
+# Strict: ambiguous customer or missing amount -> clarification,
+# money is never guessed.
+
+BN_DIGITS = str.maketrans("০১২৩৪৫৬৭৮৯", "0123456789")
+
+PAYMENT_WORDS = (
+    "shod", "sodh", "শোধ", "paid", "payment", "porishod", "পরিশোধ",
+    "joma", "জমা", "dise", "diyeche", "দিয়েছে", "দিলো", "dilo",
+    "pay koreche", "pay korse")
+RETURN_WORDS = ("ferot", "ফেরত", "return", "back dise", "ফিরিয়ে")
+BAKI_WORDS = (
+    "nise", "niyeche", "নিয়েছে", "নিলো", "nilo", "kinse", "কিনেছে",
+    "mal nise", "baki nise", "বাকি নিয়েছে", "took", "bought",
+    "baki likho", "বাকি লিখো", "add koro", "যোগ করো")
+QUESTION_WORDS = (
+    "koto", "কত", "kara", "কারা", "list dao", "list দাও", "ache ki",
+    "আছে কি", "how much", "who owes", "dekhao", "দেখাও")
+
+
+def _normalize(text):
+    return (text or "").translate(BN_DIGITS)
+
+
+def detect_action(text):
+    """Return 'payment'/'return'/'baki' if this is a write command,
+    else None (normal question)."""
+    q = _normalize(text).lower()
+    if any(w in q for w in QUESTION_WORDS) and not any(
+            w in q for w in ("likho", "লিখো", "add koro")):
+        # "Rahim er baki koto" is a question, not a write.
+        if not re.search(r"\d+\s*(taka|টাকা|tk)", q):
+            return None
+    if any(w in q for w in RETURN_WORDS):
+        return "return"
+    if any(w in q for w in PAYMENT_WORDS) and not any(
+            w in q for w in ("nise", "নিয়েছে", "kinse")):
+        return "payment"
+    if any(w in q for w in BAKI_WORDS):
+        return "baki"
+    if "baki" in q and re.search(r"\d+\s*(taka|টাকা|tk)", q):
+        return "baki"
+    return None
+
+
+def _match_customers(text, customers):
+    """All customers matching mobile digits or name in text."""
+    q = _normalize(text).lower()
+    digit_groups = re.findall(r"\d[\d\s-]{5,}\d", q)
+    for group in digit_groups:
+        digits = re.sub(r"\D", "", group)
+        if len(digits) >= 6:
+            hits = [c for c in customers
+                    if digits in re.sub(r"\D", "", c["mobile"])]
+            if hits:
+                return hits
+    hits = []
+    for c in customers:
+        name = (c["name"] or "").lower()
+        if name and name in q:
+            hits.append(c)
+    if hits:
+        return hits
+    for c in customers:
+        first = (c["name"] or "").lower().split()
+        first = first[0] if first else ""
+        if len(first) >= 3 and re.search(
+                rf"\b{re.escape(first)}\b", q):
+            hits.append(c)
+    return hits
+
+
+def _clean_item_text(segment, customer):
+    text = segment.strip(" ,;।")
+    for token in (customer["name"], customer["mobile"]):
+        if token:
+            text = re.sub(re.escape(token), "", text, flags=re.I)
+            first = token.split()[0] if token.split() else ""
+            if len(first) >= 3:
+                text = re.sub(rf"\b{re.escape(first)}\b", "", text,
+                              flags=re.I)
+    for word in ("nise", "niyeche", "নিয়েছে", "নিলো", "kinse",
+                 "কিনেছে", "shod", "শোধ", "dise", "দিয়েছে", "ferot",
+                 "ফেরত", "baki", "বাকি", "mal", "মাল", "taka", "টাকা",
+                 "tk", "paid", "payment", "return", "add", "koro",
+                 "koro", "likho", "লিখো", "er", "এর", "ke", "কে"):
+        text = re.sub(rf"(?i)\b{re.escape(word)}\b", "", text)
+    text = re.sub(r"\b01\d{9}\b", "", text)
+    return re.sub(r"\s+", " ", text).strip(" ,;-—")
+
+
+def _segment_price(segment):
+    """Price in a segment: number before taka/tk, else last number
+    that is not a quantity (2kg, 1 litre...)."""
+    seg = _normalize(segment)
+    m = re.findall(r"(\d+(?:\.\d+)?)\s*(?:taka|টাকা|tk)\b", seg, re.I)
+    if m:
+        return Decimal(m[-1])
+    nums = [(mm.group(1), mm.end()) for mm in
+            re.finditer(r"(\d+(?:\.\d+)?)", seg)]
+    for value, end in reversed(nums):
+        tail = seg[end:end + 8].lower()
+        if re.match(r"\s*(kg|g|gm|gram|litre|liter|l|ml|pc|pcs|"
+                    r"piece|ta|টি|কেজি|লিটার|গ্রাম)\b", tail):
+            continue
+        if len(re.sub(r"\D", "", value)) >= 6:
+            continue  # mobile number
+        return Decimal(value)
+    return None
+
+
+def parse_action_rules(text, customers):
+    """Rules parser. Returns dict:
+    {action, customer, items:[{item,amount}], amount} or
+    {clarify: message} or None if not a write command."""
+    action = detect_action(text)
+    if not action:
+        return None
+    lang = detect_language(text)
+    bn = lang == "bn"
+    hits = _match_customers(text, customers)
+    if not hits:
+        return {"clarify": (
+            "কোন customer-এর হিসাব লিখবো? নাম বা mobile numberটা "
+            "বলুন, যেমন: \"Rahim 500 taka shod dise\"।" if bn else
+            "Which customer? Please say the name or mobile number, "
+            "e.g. \"Rahim 500 taka shod dise\".")}
+    if len(hits) > 1:
+        names = ", ".join(f"{c['name']} ({c['mobile']})" for c in hits)
+        return {"clarify": (
+            f"একই নামে কয়েকজন আছে: {names}। কারটা, mobile number "
+            f"দিয়ে বলুন।" if bn else
+            f"More than one customer matches: {names}. "
+            f"Please say the mobile number.")}
+    customer = hits[0]
+    body = _normalize(text)
+    # Drop the mobile number so it is never read as money.
+    body = re.sub(r"\b01\d[\d\s-]{7,}\d\b", " ", body)
+    if action == "baki":
+        segments = re.split(r"[,;]|\band\b|আর", body)
+        items = []
+        for segment in segments:
+            price = _segment_price(segment)
+            if price is None or price <= 0:
+                continue
+            item_text = _clean_item_text(segment, customer)
+            item_text = re.sub(
+                r"(\d+(?:\.\d+)?)\s*(?:taka|টাকা|tk)\b", "",
+                item_text, flags=re.I)
+            item_text = re.sub(r"\s+", " ", item_text).strip(" ,;-—")
+            # Drop the price number itself from the item name.
+            item_text = re.sub(
+                rf"\b{re.escape(str(price))}(?:\.0+)?\b\s*$", "",
+                item_text).strip(" ,;-—")
+            items.append({"item": item_text or "Item",
+                          "amount": price})
+        if not items:
+            return {"clarify": (
+                f"{customer['name']} কী কী নিয়েছে আর কত টাকা করে, "
+                f"বলুন। যেমন: \"{customer['name']} chal 2kg 100 "
+                f"taka, dal 1kg 80 taka nise\"।" if bn else
+                f"What did {customer['name']} take and at what "
+                f"price? E.g. \"{customer['name']} chal 2kg 100 "
+                f"taka, dal 1kg 80 taka nise\".")}
+        return {"action": "baki", "customer": customer,
+                "items": items,
+                "amount": sum(i["amount"] for i in items)}
+    amount = _segment_price(body)
+    if amount is None or amount <= 0:
+        label = ("শোধ" if action == "payment" else "ফেরত") if bn \
+            else action
+        return {"clarify": (
+            f"{customer['name']} কত টাকা {label} দিয়েছে? টাকার "
+            f"পরিমাণটা বলুন।" if bn else
+            f"How much did {customer['name']} "
+            f"{'pay' if action == 'payment' else 'return'}? "
+            f"Please say the amount in taka.")}
+    item_text = ""
+    if action == "return":
+        item_text = _clean_item_text(body, customer)
+        item_text = re.sub(r"(\d+(?:\.\d+)?)\s*(?:taka|টাকা|tk)\b",
+                           "", item_text, flags=re.I)
+        item_text = re.sub(r"\s+", " ", item_text).strip(" ,;-—")
+    return {"action": action, "customer": customer,
+            "items": [{"item": item_text, "amount": amount}]
+            if item_text else [],
+            "amount": amount}
+
+
+ACTION_JSON_SYSTEM = (
+    "You parse a shopkeeper's hisab command (Bangla/Banglish/English) "
+    "into STRICT JSON only, no other text. Schema: "
+    '{"action":"baki|payment|return|none",'
+    '"customer_mobile":"01... or empty",'
+    '"customer_name":"name or empty",'
+    '"items":[{"item":"chal 2kg","amount":100}],'
+    '"amount":180} '
+    "amount is the total taka. For payment/return items may be []. "
+    "Never invent a customer or amount not said. If unsure use "
+    'action "none".')
+
+
+def parse_action_ai(text, customers):
+    """Gemini-chain strict-JSON parse, validated. None if unusable."""
+    if not _has_any_key():
+        return None
+    names = "; ".join(f"{c['name']} {c['mobile']}" for c in customers)
+    prompt = (f"Customers: {names}\nCommand: {text}\nJSON:")
+    raw, _diag = ask_ai_with_diagnostics(
+        prompt, system=ACTION_JSON_SYSTEM)
+    if not raw:
+        return None
+    match = re.search(r"\{.*\}", raw, re.S)
+    if not match:
+        return None
+    try:
+        data = json.loads(match.group(0))
+    except ValueError:
+        return None
+    action = data.get("action")
+    if action not in ("baki", "payment", "return"):
+        return None
+    mobile = re.sub(r"\D", "", str(data.get("customer_mobile") or ""))
+    name = str(data.get("customer_name") or "").strip().lower()
+    hits = [c for c in customers if mobile and
+            mobile in re.sub(r"\D", "", c["mobile"])]
+    if not hits and name:
+        hits = [c for c in customers
+                if (c["name"] or "").lower() == name]
+    if len(hits) != 1:
+        return None
+    items = []
+    for raw_item in data.get("items") or []:
+        try:
+            amount = Decimal(str(raw_item.get("amount")))
+        except Exception:
+            return None
+        if amount <= 0:
+            return None
+        items.append({"item": str(raw_item.get("item") or "Item")[:200],
+                      "amount": amount})
+    try:
+        amount = Decimal(str(data.get("amount")))
+    except Exception:
+        amount = sum((i["amount"] for i in items), Decimal("0"))
+    if amount <= 0:
+        return None
+    if items and action == "baki":
+        amount = sum(i["amount"] for i in items)
+    if action == "baki" and not items:
+        items = [{"item": "Item", "amount": amount}]
+    return {"action": action, "customer": hits[0],
+            "items": items, "amount": amount}
+
+
+def parse_action(text, customers):
+    """AI JSON parse first (when key set), rules fallback.
+    Clarification from rules is kept if AI cannot parse either."""
+    if not detect_action(text):
+        return None
+    parsed = parse_action_ai(text, customers)
+    if parsed:
+        return parsed
+    return parse_action_rules(text, customers)

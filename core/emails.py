@@ -18,7 +18,8 @@ from django.conf import settings
 from django.core.mail import EmailMessage
 from django.utils import timezone
 
-from .models import EmailSummary, LedgerEntry
+from .models import (EmailSummary, LedgerEntry, Shop,
+                     ShopMembership)
 
 logger = logging.getLogger(__name__)
 
@@ -53,23 +54,18 @@ def _brevo_sender(summary):
             or summary.from_email or "")
 
 
-def _send_brevo(summary):
-    """Send via Brevo transactional HTTPS API (works where SMTP
-    ports are blocked, e.g. Render free). Raises BrevoError."""
-    sender_email = _brevo_sender(summary)
-    if not sender_email:
-        raise BrevoError(
-            "No sender Gmail set: set SHOP_GMAIL (or EMAIL_HOST_USER) "
-            "in Render Environment and verify it in Brevo.")
-    shop_name = summary.shop.name if summary.shop else "ShopPulse"
+def _brevo_post(sender_email, sender_name, to_email, subject, body,
+                reply_to=""):
+    """One Brevo transactional HTTPS send. Raises BrevoError."""
     payload = {
-        "sender": {"name": shop_name, "email": sender_email},
-        "to": [{"email": summary.to_email}],
-        "subject": summary.subject,
-        "textContent": summary.body,
+        "sender": {"name": sender_name or "ShopPulse",
+                   "email": sender_email},
+        "to": [{"email": to_email}],
+        "subject": subject,
+        "textContent": body,
     }
-    if summary.from_email and summary.from_email != sender_email:
-        payload["replyTo"] = {"email": summary.from_email}
+    if reply_to and reply_to != sender_email:
+        payload["replyTo"] = {"email": reply_to}
     request = urllib.request.Request(
         "https://api.brevo.com/v3/smtp/email",
         data=json.dumps(payload).encode("utf-8"),
@@ -85,7 +81,7 @@ def _send_brevo(summary):
                 request, timeout=getattr(settings, "EMAIL_TIMEOUT", 10)
         ) as response:
             status = getattr(response, "status", 200)
-            body = response.read().decode("utf-8", "replace")
+            resp_body = response.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", "replace")[:300]
         raise BrevoError(
@@ -93,7 +89,21 @@ def _send_brevo(summary):
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         raise BrevoError(f"Brevo API unreachable: {exc}") from None
     if status not in (200, 201, 202):
-        raise BrevoError(f"Brevo API HTTP {status}: {body[:300]}")
+        raise BrevoError(f"Brevo API HTTP {status}: {resp_body[:300]}")
+
+
+def _send_brevo(summary):
+    """Send via Brevo transactional HTTPS API (works where SMTP
+    ports are blocked, e.g. Render free). Raises BrevoError."""
+    sender_email = _brevo_sender(summary)
+    if not sender_email:
+        raise BrevoError(
+            "No sender Gmail set: set SHOP_GMAIL (or EMAIL_HOST_USER) "
+            "in Render Environment and verify it in Brevo.")
+    shop_name = summary.shop.name if summary.shop else "ShopPulse"
+    _brevo_post(sender_email, shop_name, summary.to_email,
+                summary.subject, summary.body,
+                reply_to=summary.from_email)
 
 
 def _safe_error(exc):
@@ -130,16 +140,18 @@ def _safe_error(exc):
     return text[:500]
 
 
-def queue_summary(customer, entry=None):
+def queue_summary(customer, entry=None, shop=None):
     """Queue (and try to send) the proof email for one write.
 
-    Shows shop name, shopkeeper Gmail, items, amount, confirmed and
-    pending totals, date/time — so if a dishonest person writes a
-    false due, the victim knows which shop/Gmail did it, can Dispute
-    in the app and keep this email as proof.
+    Shows shop name, shopkeeper Gmail, items, amount, totals and
+    date/time — so if a dishonest person writes a false due, the
+    victim knows which shop/Gmail did it and can keep this email
+    as proof. Customer is view-only: due + history only.
     """
-    totals = customer.ledger_totals()
-    shop = customer.shop
+    # Per-shop hisab: a customer can join many shops; this mail
+    # shows only THIS shop's due (entry's shop).
+    shop = shop or (entry.shop if entry is not None else customer.shop)
+    totals = customer.ledger_totals(shop=shop)
     from_email = (shop.email if shop else "") or \
         getattr(settings, "DEFAULT_FROM_EMAIL", "") or \
         getattr(settings, "EMAIL_HOST_USER", "")
@@ -169,29 +181,24 @@ def queue_summary(customer, entry=None):
             lines.append(f"Note: {entry.note}")
         lines += [
             "",
-            "This entry is PENDING. Open the ShopPulse app and tap "
-            "Accept if it is correct, or Dispute if it is wrong. "
-            "It becomes final only after your Accept.",
-            "If you did not take this / this is not your shop, tap "
-            "Dispute in the app and contact the shopkeeper Gmail "
-            "above. Keep this email as proof.",
+            "No action needed — your due above is already updated.",
+            "If this is wrong / not your shop, contact the "
+            "shopkeeper Gmail above and keep this email as proof. "
+            "History in the app can never be changed or deleted.",
             "",
         ]
     lines += [
-        f"Confirmed total baki taken: ৳{totals['total_baki']}",
-        f"Confirmed total paid (shod): ৳{totals['total_paid']}",
-        f"Confirmed total returned: ৳{totals['total_returned']}",
-        f"Confirmed remaining due (baki): ৳{totals['due']}",
-        f"Pending (waiting for your Accept): ৳{totals['pending_due']}",
-        f"New total due if pending is accepted: "
-        f"৳{totals['due'] + totals['pending_due']}",
+        f"Total baki taken: ৳{totals['total_baki']}",
+        f"Total paid (shod): ৳{totals['total_paid']}",
+        f"Total returned: ৳{totals['total_returned']}",
+        f"Remaining due (baki) now: ৳{totals['due']}",
     ]
-    if totals["due"] == 0 and totals["pending_due"] == 0:
+    if totals["due"] == 0:
         lines.append("Your due is now ৳0 — fully paid. Thank you!")
     lines += ["", "Open the ShopPulse app and log in with your mobile "
               "number to see your full history.", f"— {shop_name}"]
     subject = f"{shop_name}: " + (
-        f"{KIND_LABEL[entry.kind]} ৳{entry.amount} — please Accept"
+        f"{KIND_LABEL[entry.kind]} ৳{entry.amount}"
         if entry is not None else f"your due is ৳{totals['due']}")
     summary = EmailSummary.objects.create(
         shop=shop, customer=customer, entry=entry,
@@ -285,23 +292,70 @@ def queue_daily_summaries(shop=None):
     User = get_user_model()
     today = timezone.localdate()
     queued, seen = 0, set()
-    base = User.objects.filter(role=User.Role.CUSTOMER)
-    if shop is not None:
-        base = base.filter(shop=shop)
-    candidates = list(base.filter(
-        ledger_entries__created_at__date=today).distinct())
-    candidates += [c for c in base if c.ledger_totals()["due"] > 0
-                   or c.ledger_totals()["not_accepted_count"] > 0]
-    for customer in candidates:
-        if customer.pk in seen:
-            continue
-        seen.add(customer.pk)
-        if EmailSummary.objects.filter(
-                customer=customer, subject__startswith="Daily summary",
-                created_at__date=today).exists():
-            continue
-        summary = queue_summary(customer)
-        summary.subject = f"Daily summary — {summary.subject}"
-        summary.save(update_fields=["subject"])
-        queued += 1
+    from django.db.models import Q
+    shops = [shop] if shop is not None else list(
+        Shop.objects.all())
+    for one_shop in shops:
+        archived_ids = ShopMembership.objects.filter(
+            shop=one_shop, is_archived=True).values("customer_id")
+        base = User.objects.filter(
+            role=User.Role.CUSTOMER, is_archived=False).filter(
+            Q(shop=one_shop) | Q(memberships__shop=one_shop)).exclude(
+            id__in=archived_ids).distinct()
+        candidates = list(base.filter(
+            ledger_entries__shop=one_shop,
+            ledger_entries__created_at__date=today).distinct())
+        candidates += [c for c in base
+                       if c.ledger_totals(shop=one_shop)["due"] > 0]
+        for customer in candidates:
+            key = (customer.pk, one_shop.pk)
+            if key in seen:
+                continue
+            seen.add(key)
+            if EmailSummary.objects.filter(
+                    customer=customer, shop=one_shop,
+                    subject__startswith="Daily summary",
+                    created_at__date=today).exists():
+                continue
+            summary = queue_summary(customer, shop=one_shop)
+            summary.subject = f"Daily summary — {summary.subject}"
+            summary.save(update_fields=["subject"])
+            queued += 1
     return queued
+
+
+def send_plain_email(to_email, subject, body, sender_name="ShopPulse"):
+    """Send one plain email (password-reset code) Brevo-first,
+    Gmail SMTP fallback. Returns (sent, error): sent is True only
+    when the provider really accepted it. Without Brevo/SMTP
+    configured the mail is NOT sent and the honest reason comes
+    back — the caller queues/records it, never fakes it."""
+    if not to_email:
+        return False, "No Gmail saved for this account."
+    if not email_configured():
+        return False, ("Email sending is not set up yet (set "
+                       "BREVO_API_KEY, or EMAIL_HOST / "
+                       "EMAIL_HOST_USER / EMAIL_HOST_PASSWORD, in "
+                       "Render Environment); email is queued.")
+    try:
+        if brevo_configured():
+            sender_email = (getattr(settings, "SHOP_GMAIL", "")
+                            or getattr(settings, "EMAIL_HOST_USER", ""))
+            if not sender_email:
+                raise BrevoError(
+                    "No sender Gmail set: set SHOP_GMAIL (or "
+                    "EMAIL_HOST_USER) in Render Environment and "
+                    "verify it in Brevo.")
+            _brevo_post(sender_email, sender_name, to_email,
+                        subject, body)
+        else:
+            EmailMessage(
+                subject, body,
+                settings.DEFAULT_FROM_EMAIL or settings.EMAIL_HOST_USER,
+                [to_email]).send(fail_silently=False)
+    except Exception as exc:
+        error = _safe_error(exc)
+        logger.warning("Plain email to %s FAILED: %s", to_email, error)
+        return False, error
+    logger.info("Plain email to %s: sent", to_email)
+    return True, ""

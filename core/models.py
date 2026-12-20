@@ -10,12 +10,15 @@ system.
 Every money write is a LedgerEntry: BAKI (goods taken on credit),
 PAYMENT (cash paid, partial is fine: due 100, paid 60, remaining
 40) or RETURN (goods given back, linked to the original baki item,
-shown crossed out in history, due reduced). Anti-fraud: every
-shopkeeper write starts PENDING and becomes final only when the
-customer one-tap Accepts it in the app; Dispute freezes it. A proof
-email (shop name, shopkeeper Gmail, items, amount, time) is queued
-to the customer's Gmail on every write. History is never deleted.
+shown crossed out in history, due reduced). No customer Accept
+step (customers have no time): every write is final immediately
+and due updates instantly. A proof email (shop name, shopkeeper
+Gmail, items, amount, time) is queued to the customer's Gmail on
+every write — that is the anti-fraud proof. Dispute stays optional
+in the customer view; a disputed entry freezes until the
+shopkeeper withdraws it.
 """
+import secrets
 import uuid
 from decimal import Decimal
 
@@ -28,6 +31,24 @@ from django.utils import timezone
 ZERO = Decimal("0")
 
 
+def generate_referral_code():
+    """Shortest unique referral ID, easy to remember (Sheikh).
+
+    Pure 3 digits first (100-999 = 900 shops). If those ever run
+    out, one letter + 3 digits (A123 style, 23,400 more) — still
+    short. Uniqueness is checked against every existing shop."""
+    used = set(Shop.objects.exclude(referral_code__isnull=True)
+               .values_list("referral_code", flat=True))
+    free = [str(n) for n in range(100, 1000) if str(n) not in used]
+    if free:
+        return secrets.choice(free)
+    while True:
+        code = secrets.choice("ABCDEFGHJKMNPQRSTUVWXYZ") + str(
+            secrets.randbelow(900) + 100)
+        if code not in used:
+            return code
+
+
 class Shop(models.Model):
     name = models.CharField(max_length=200)
     owner_name = models.CharField(max_length=200, blank=True)
@@ -36,10 +57,74 @@ class Shop(models.Model):
     # sent from the shop's Gmail (SMTP env) to the customer's Gmail.
     email = models.EmailField(blank=True)
     address = models.CharField(max_length=300, blank=True)
+    # Shopkeeper's own referral ID: a customer joins this shop by
+    # entering it, and the shopkeeper must Accept the join request
+    # before the account becomes active — nobody can join (or frame
+    # the shopkeeper / a customer) without that approval.
+    referral_code = models.CharField(
+        max_length=20, unique=True, null=True, blank=True, db_index=True)
     created_at = models.DateTimeField(auto_now_add=True)
+
+    def save(self, *args, **kwargs):
+        if not self.referral_code:
+            self.referral_code = generate_referral_code()
+        super().save(*args, **kwargs)
+
+    def ensure_referral_code(self):
+        """Old shops (created before referral IDs) get one on use."""
+        if not self.referral_code:
+            self.save(update_fields=["referral_code"])
+        return self.referral_code
 
     def __str__(self):
         return self.name
+
+
+class JoinRequest(models.Model):
+    """Customer asks to join a shop with the shopkeeper's referral ID.
+
+    Nothing is active until the shopkeeper Accepts: only then is the
+    customer account created (they then set their own password and
+    see due + history, view-only). Reject keeps the record; the same
+    mobile cannot hold two pending requests (one number, one account).
+    """
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Waiting for shopkeeper Accept"
+        APPROVED = "approved", "Accepted by shopkeeper"
+        REJECTED = "rejected", "Rejected by shopkeeper"
+
+    shop = models.ForeignKey(Shop, on_delete=models.CASCADE,
+                             related_name="join_requests")
+    name = models.CharField(max_length=200)
+    mobile = models.CharField(max_length=30, db_index=True)
+    email = models.EmailField()
+    status = models.CharField(max_length=20, choices=Status.choices,
+                              default=Status.PENDING, db_index=True)
+    # Account created on Accept (audit link, kept forever).
+    customer = models.ForeignKey(settings.AUTH_USER_MODEL, null=True,
+                                 blank=True, on_delete=models.SET_NULL,
+                                 related_name="join_requests")
+    decided_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True,
+                                   blank=True, on_delete=models.SET_NULL,
+                                   related_name="decided_join_requests")
+    created_at = models.DateTimeField(auto_now_add=True)
+    decided_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        constraints = [
+            # One pending request per number PER SHOP: the same
+            # customer may ask to join many shops at once.
+            models.UniqueConstraint(
+                fields=["mobile", "shop"],
+                condition=models.Q(status="pending"),
+                name="unique_pending_join_mobile_shop"),
+        ]
+
+    def __str__(self):
+        return (f"Join {self.name} ({self.mobile}) -> {self.shop} "
+                f"[{self.get_status_display()}]")
 
 
 class User(AbstractUser):
@@ -60,6 +145,10 @@ class User(AbstractUser):
     # Offline-created customer on the shop phone: sync dedupe.
     client_uuid = models.UUIDField(null=True, blank=True, unique=True,
                                    default=None)
+    # Delete = archive: removed from the active list, audit record
+    # (account + full history) is kept, never erased.
+    is_archived = models.BooleanField(default=False, db_index=True)
+    archived_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         constraints = [
@@ -74,14 +163,35 @@ class User(AbstractUser):
     def is_shop_side(self):
         return self.role in (self.Role.OWNER, self.Role.STAFF)
 
-    def ledger_totals(self):
-        """Confirmed (customer-Accepted) totals + pending/disputed.
+    def joined_shops(self):
+        """All shops this customer joined (one customer, many shops).
 
-        due = accepted baki - accepted payments - accepted returns.
-        Pending/Disputed are shown separately, never hidden.
+        Memberships are the source of truth; the legacy home shop
+        (User.shop, from before multi-shop) counts too unless that
+        membership was archived (deleted from that shop)."""
+        shops = {}
+        if self.shop_id:
+            shops[self.shop_id] = self.shop
+        for m in self.memberships.select_related("shop"):
+            if m.is_archived:
+                shops.pop(m.shop_id, None)
+            else:
+                shops[m.shop_id] = m.shop
+        return sorted(shops.values(), key=lambda sh: sh.name)
+
+    def ledger_totals(self, shop=None):
+        """Totals: entries are final immediately (no Accept step).
+
+        due = baki - payments - returns (disputed/withdrawn excluded,
+        shown separately). Pass shop= to see ONE shop's hisab only
+        (a customer can join many shops). Pending keys kept at zero
+        for old clients.
         """
+        entries = self.ledger_entries.all()
+        if shop is not None:
+            entries = entries.filter(shop=shop)
         def agg(status):
-            a = self.ledger_entries.filter(status=status).aggregate(
+            a = entries.filter(status=status).aggregate(
                 baki=Sum("amount", filter=models.Q(
                     kind=LedgerEntry.Kind.BAKI)),
                 paid=Sum("amount", filter=models.Q(
@@ -103,15 +213,42 @@ class User(AbstractUser):
             "disputed_baki": d_baki, "disputed_paid": d_paid,
             "disputed_returned": d_ret,
             "disputed_due": d_baki - d_paid - d_ret,
-            "not_accepted_count": self.ledger_entries.filter(
+            "not_accepted_count": entries.filter(
                 status=LedgerEntry.Status.PENDING).count(),
-            "disputed_count": self.ledger_entries.filter(
+            "disputed_count": entries.filter(
                 status=LedgerEntry.Status.DISPUTED).count(),
         }
 
     def __str__(self):
         return (f"{self.get_full_name() or self.username} "
                 f"({self.get_role_display()})")
+
+
+
+class ShopMembership(models.Model):
+    """One customer joined to one shop. A customer can join MANY
+    shops (each via that shopkeeper's referral ID + Accept, or an
+    ID the shopkeeper created) and switch between shops to see each
+    shop's due/history separately. Delete from a shop archives the
+    membership only — account + audit history stay."""
+
+    customer = models.ForeignKey(settings.AUTH_USER_MODEL,
+                                 on_delete=models.CASCADE,
+                                 related_name="memberships")
+    shop = models.ForeignKey(Shop, on_delete=models.CASCADE,
+                             related_name="memberships")
+    is_archived = models.BooleanField(default=False, db_index=True)
+    archived_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["customer", "shop"],
+                                    name="unique_customer_shop"),
+        ]
+
+    def __str__(self):
+        return f"{self.customer} @ {self.shop}"
 
 
 class LedgerEntry(models.Model):
@@ -121,8 +258,8 @@ class LedgerEntry(models.Model):
         RETURN = "return", "Goods returned"
 
     class Status(models.TextChoices):
-        PENDING = "pending", "Pending — waiting for customer Accept"
-        ACCEPTED = "accepted", "Accepted by customer"
+        PENDING = "pending", "Pending (old entries, auto-confirmed)"
+        ACCEPTED = "accepted", "Confirmed"
         DISPUTED = "disputed", "Disputed by customer"
         WITHDRAWN = "withdrawn", "Withdrawn by shopkeeper"
 
@@ -140,8 +277,7 @@ class LedgerEntry(models.Model):
     returned_from = models.ForeignKey(
         "self", null=True, blank=True, on_delete=models.SET_NULL,
         related_name="returns")
-    # Default accepted only for seed rows; every shopkeeper write
-    # path (web + offline sync) explicitly creates PENDING.
+    # Every write is confirmed immediately — no customer Accept.
     status = models.CharField(max_length=20, choices=Status.choices,
                               default=Status.ACCEPTED, db_index=True)
     status_at = models.DateTimeField(null=True, blank=True)
@@ -165,11 +301,11 @@ class LedgerEntry(models.Model):
     @property
     def returned_amount(self):
         """How much of this baki entry has been returned
-        (Accepted + Pending returns; Disputed/Withdrawn excluded)."""
+        (confirmed returns; Disputed/Withdrawn excluded)."""
         if self.kind != self.Kind.BAKI:
             return ZERO
-        return self.returns.filter(status__in=[
-            self.Status.ACCEPTED, self.Status.PENDING]).aggregate(
+        return self.returns.filter(
+            status=self.Status.ACCEPTED).aggregate(
                 s=Sum("amount"))["s"] or ZERO
 
     @property
@@ -237,3 +373,46 @@ class EmailSummary(models.Model):
     def __str__(self):
         return (f"{self.get_status_display()} summary to "
                 f"{self.to_email or self.customer}")
+
+
+class PasswordResetCode(models.Model):
+    """Forgot-password code emailed to the account's Gmail.
+
+    Professional flow: login -> Forgot password -> mobile/Gmail ->
+    6-digit code to their Gmail -> code + new password (min 8).
+    Only the hash is stored, never the plain code. Code expires in
+    15 minutes, max 5 wrong attempts, one use only; asking for a
+    new code cancels the old one. Email status is honest: SENT
+    only when Brevo/SMTP really sent it, otherwise PENDING/FAILED
+    with the reason — never faked.
+    """
+
+    class EmailStatus(models.TextChoices):
+        PENDING = "pending", "Pending (email not sent yet)"
+        SENT = "sent", "Sent"
+        FAILED = "failed", "Failed"
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL,
+                             on_delete=models.CASCADE,
+                             related_name="password_reset_codes")
+    code_hash = models.CharField(max_length=256)
+    email_status = models.CharField(
+        max_length=20, choices=EmailStatus.choices,
+        default=EmailStatus.PENDING)
+    email_error = models.CharField(max_length=500, blank=True)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    expires_at = models.DateTimeField()
+    used_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+
+    @property
+    def is_usable(self):
+        return (self.used_at is None
+                and self.attempts < 5
+                and timezone.now() < self.expires_at)
+
+    def __str__(self):
+        return f"Password reset code for {self.user} ({self.email_status})"
