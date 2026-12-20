@@ -9,6 +9,8 @@ urlpatterns = [
     path("set-password/", views.set_password_view, name="set_password"),
     path("register-shop/", views.register_shop, name="register_shop"),
     path("shop-email/", views.update_shop_email, name="shop_email"),
+    path("emails/send-pending/", views.send_pending_emails,
+         name="send_pending_emails"),
     path("dashboard/", views.dashboard, name="dashboard"),
     path("customers/", views.customers, name="customers"),
     path("customers/<int:pk>/", views.customer_detail,

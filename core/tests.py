@@ -1,5 +1,10 @@
 import json
+import os
+import smtplib
+import subprocess
+import sys
 import uuid
+from unittest import mock
 from datetime import timedelta
 from decimal import Decimal
 
@@ -151,6 +156,50 @@ class EmailSendTests(ShopPulseBase):
         summary = EmailSummary.objects.get(customer=self.customer)
         self.assertEqual(summary.status, EmailSummary.Status.SENT)
         self.assertIsNotNone(summary.sent_at)
+
+    def test_smtp_failure_surfaces_redacted_error_and_retry_button(self):
+        self.client.force_login(self.owner)
+        secret = "abcdefghijklmnop"
+        failure = smtplib.SMTPAuthenticationError(
+            535, f"Username and Password not accepted {secret}")
+        with override_settings(EMAIL_HOST_PASSWORD=secret), \
+                mock.patch("core.emails.EmailMessage.send",
+                           side_effect=failure), \
+                self.assertLogs("core.emails", level="WARNING") as logs:
+            self.client.post(
+                reverse("customer_detail", args=[self.customer.pk]),
+                {"kind": "payment", "amount": "60"})
+        summary = EmailSummary.objects.get(customer=self.customer)
+        self.assertEqual(summary.status, EmailSummary.Status.FAILED)
+        self.assertIn("SMTPAuthenticationError", summary.error)
+        self.assertIn("Gmail refused the login", summary.error)
+        self.assertNotIn(secret, summary.error)
+        self.assertTrue(any("FAILED" in line for line in logs.output))
+        self.assertFalse(any(secret in line for line in logs.output))
+        dashboard = self.client.get(reverse("dashboard"))
+        self.assertContains(dashboard, "Send pending emails now")
+        self.assertContains(dashboard, "Last error")
+        self.assertContains(dashboard, "Gmail refused the login")
+        self.assertNotContains(dashboard, secret)
+        # Button retries this shop's queue and now succeeds.
+        response = self.client.post(
+            reverse("send_pending_emails"), follow=True)
+        self.assertContains(response, "1 pending email(s) sent")
+        summary.refresh_from_db()
+        self.assertEqual(summary.status, EmailSummary.Status.SENT)
+        self.assertEqual(summary.error, "")
+        self.assertEqual(len(mail.outbox), 1)
+
+    def test_app_password_spaces_stripped_in_settings(self):
+        env = dict(os.environ, EMAIL_HOST_PASSWORD="abcd efgh ijkl mnop",
+                   DJANGO_SETTINGS_MODULE="shoppulse.settings")
+        out = subprocess.run(
+            [sys.executable, "-c",
+             "from django.conf import settings; "
+             "print(' ' in settings.EMAIL_HOST_PASSWORD, "
+             "len(settings.EMAIL_HOST_PASSWORD))"],
+            capture_output=True, text=True, env=env, check=True)
+        self.assertEqual(out.stdout.strip(), "False 16")
 
     def test_daily_summaries_queue_once(self):
         self._entry(self.customer, LedgerEntry.Kind.BAKI, "250")

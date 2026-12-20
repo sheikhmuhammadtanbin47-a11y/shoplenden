@@ -8,6 +8,8 @@ For Gmail use a free Gmail App Password (Google Account -> Security
 code/GitHub/chat.
 """
 import logging
+import re
+import smtplib
 
 from django.conf import settings
 from django.core.mail import EmailMessage
@@ -28,6 +30,32 @@ def smtp_configured():
     return bool(getattr(settings, "EMAIL_HOST", "")
                 and getattr(settings, "EMAIL_HOST_USER", "")
                 and getattr(settings, "EMAIL_HOST_PASSWORD", ""))
+
+
+def _safe_error(exc):
+    """Short, honest failure reason for dashboard/logs — never the
+    App Password (plain or spaced) or other credentials."""
+    text = f"{type(exc).__name__}: {exc}".strip()
+    password = getattr(settings, "EMAIL_HOST_PASSWORD", "") or ""
+    if password:
+        text = text.replace(password, "[redacted]")
+        spaced = " ".join(password[i:i + 4]
+                           for i in range(0, len(password), 4))
+        text = text.replace(spaced, "[redacted]")
+    # Catch any spaced app-password-looking groups in provider text.
+    text = re.sub(r"\b(?:[A-Za-z]{4}\s+){3}[A-Za-z]{4}\b",
+                  "[redacted]", text)
+    if isinstance(exc, smtplib.SMTPAuthenticationError):
+        text += (" — Gmail refused the login. Check EMAIL_HOST_USER "
+                 "is the same Gmail that made the App Password, and "
+                 "EMAIL_HOST_PASSWORD is that 16-letter App Password "
+                 "(not the normal Gmail password).")
+    elif isinstance(exc, (TimeoutError, ConnectionError, OSError)):
+        text += (" — could not reach the mail server. Check "
+                 "EMAIL_HOST=smtp.gmail.com, EMAIL_PORT=587, "
+                 "EMAIL_USE_TLS=True; some free hosts block "
+                 "outgoing SMTP ports.")
+    return text[:500]
 
 
 def queue_summary(customer, entry=None):
@@ -99,7 +127,10 @@ def queue_summary(customer, entry=None):
         subject=subject, body="\n".join(lines),
         total_baki=totals["total_baki"], total_paid=totals["total_paid"],
         total_returned=totals["total_returned"], due=totals["due"])
-    try_send(summary)
+    sent = try_send(summary)
+    logger.info("Proof email %s to %s: %s%s", summary.pk,
+                summary.to_email, "sent" if sent else "not sent",
+                "" if sent else f" ({summary.error})")
     return summary
 
 
@@ -109,11 +140,19 @@ def try_send(summary):
     if not summary.to_email:
         summary.error = "Customer Gmail is not saved yet."
         summary.save(update_fields=["error"])
+        logger.warning("Proof email %s not sent: %s",
+                       summary.pk, summary.error)
         return False
     if not smtp_configured():
+        missing = [name for name in ("EMAIL_HOST", "EMAIL_HOST_USER",
+                                     "EMAIL_HOST_PASSWORD")
+                   if not getattr(settings, name, "")]
         summary.error = ("Email sending is not set up yet "
-                         "(SMTP env missing); summary is queued.")
+                         f"(missing {', '.join(missing)} in Render "
+                         "Environment); summary is queued.")
         summary.save(update_fields=["error"])
+        logger.warning("Proof email %s not sent: %s",
+                       summary.pk, summary.error)
         return False
     try:
         # Gmail SMTP sends from the authenticated Gmail; the shop's
@@ -125,10 +164,11 @@ def try_send(summary):
             reply_to=[summary.from_email] if summary.from_email else None,
         ).send(fail_silently=False)
     except Exception as exc:  # keep queued, show honest error
-        logger.warning("Email summary %s failed: %s", summary.pk, exc)
         summary.status = EmailSummary.Status.FAILED
-        summary.error = str(exc)[:500]
+        summary.error = _safe_error(exc)
         summary.save(update_fields=["status", "error"])
+        logger.warning("Proof email %s to %s FAILED: %s",
+                       summary.pk, summary.to_email, summary.error)
         return False
     summary.status = EmailSummary.Status.SENT
     summary.error = ""
@@ -137,14 +177,23 @@ def try_send(summary):
     return True
 
 
-def send_pending(limit=100):
-    sent = 0
-    for summary in EmailSummary.objects.filter(
-            status__in=[EmailSummary.Status.PENDING,
-                        EmailSummary.Status.FAILED])[:limit]:
+def send_pending(limit=100, shop=None):
+    """Retry queued proof emails (optionally one shop only).
+    Returns (sent_count, attempted_count)."""
+    queued = EmailSummary.objects.filter(
+        status__in=[EmailSummary.Status.PENDING,
+                    EmailSummary.Status.FAILED])
+    if shop is not None:
+        queued = queued.filter(shop=shop)
+    sent = attempted = 0
+    for summary in queued.order_by("created_at", "id")[:limit]:
+        attempted += 1
         if try_send(summary):
             sent += 1
-    return sent
+    logger.info("send_pending: %s/%s proof emails sent%s",
+                sent, attempted,
+                f" for shop {shop.pk}" if shop is not None else "")
+    return sent, attempted
 
 
 def queue_daily_summaries():

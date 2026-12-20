@@ -372,10 +372,37 @@ def update_shop_email(request):
     shop.save(update_fields=["email"])
     request.user.email = email
     request.user.save(update_fields=["email"])
-    sent = send_pending()
+    sent, _attempted = send_pending(shop=shop)
     messages.success(request, "Shop Gmail saved." +
                      (f" {sent} queued summar"
                       f"{'y' if sent == 1 else 'ies'} sent." if sent else ""))
+    return redirect("dashboard")
+
+
+@login_required
+@require_POST
+def send_pending_emails(request):
+    """Shopkeeper button: retry this shop's queued proof emails now
+    and report sent/failed with the last error reason."""
+    if not request.user.is_shop_side:
+        return redirect("my_account")
+    sent, attempted = send_pending(shop=request.user.shop)
+    if not attempted:
+        messages.success(request, "No pending emails to send.")
+    elif sent == attempted:
+        messages.success(
+            request, f"{sent} pending email(s) sent to customer Gmail.")
+    else:
+        last = EmailSummary.objects.filter(
+            shop=request.user.shop,
+            status__in=[EmailSummary.Status.PENDING,
+                        EmailSummary.Status.FAILED]).order_by(
+                            "-created_at", "-id").first()
+        reason = last.error if last and last.error else "unknown error"
+        messages.error(
+            request,
+            f"{sent}/{attempted} pending email(s) sent. "
+            f"Last error: {reason}")
     return redirect("dashboard")
 
 
@@ -433,7 +460,7 @@ def customer_detail(request, pk):
         else:
             customer.email = gmail
             customer.save(update_fields=["email"])
-            send_pending()
+            send_pending(shop=request.user.shop)
             messages.success(request, "Customer Gmail saved.")
         return redirect("customer_detail", pk=customer.pk)
     if request.method == "POST":
@@ -706,7 +733,7 @@ def sync_entries(request):
             returned_from=returned_from, client_uuid=client_uuid,
             created_at=created_at)
         (accepted if created else duplicates).append(str(client_uuid))
-    send_pending()
+    send_pending(shop=request.user.shop)
     return JsonResponse({"accepted": accepted, "duplicates": duplicates,
                          "rejected": rejected})
 
