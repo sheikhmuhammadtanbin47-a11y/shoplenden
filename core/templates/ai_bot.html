@@ -15,6 +15,8 @@
   line-height:1.6}
 .bubble.user{align-self:flex-end;background:#f59e0b;color:#111827;
   border-bottom-right-radius:4px}
+.bubble.error{align-self:flex-start;background:#7f1d1d;color:#fecaca;
+  border:1px solid #dc2626;border-bottom-left-radius:4px}
 .bubble.assistant{align-self:flex-start;background:#16213a;
   border:1px solid #1e293b;border-bottom-left-radius:4px}
 .chat-inputbar{flex-shrink:0;position:sticky;bottom:0;
@@ -80,9 +82,16 @@ Bangla, English or Banglish — যেভাবে খুশি জিজ্ঞ�
       form.requestSubmit();
     });
   });
-  form.addEventListener('submit', () => {
+  let plainFallback = false;
+  form.addEventListener('submit', async ev => {
+    if (plainFallback) return;  // normal full-page POST
+    ev.preventDefault();
     const text = input.value.trim();
     if (!text) return;
+    // Capture the question BEFORE clearing the box. (Clearing first
+    // was the bug: the form then sent an empty question.)
+    const body = new FormData(form);
+    body.set('question', text);
     const user = document.createElement('div');
     user.className = 'bubble user';
     user.textContent = text;
@@ -91,9 +100,53 @@ Bangla, English or Banglish — যেভাবে খুশি জিজ্ঞ�
     thinking.className = 'bubble assistant';
     thinking.textContent = 'Thinking…';
     box.appendChild(thinking);
-    // Question box clears right away; input bar stays at the bottom.
     input.value = '';
     scrollBottom();
+    const showError = msg => {
+      thinking.className = 'bubble error';
+      thinking.textContent = '⚠️ ' + msg +
+        ' Your question is back in the box — press Ask again.';
+      input.value = text;
+      input.focus({preventScroll: true});
+      scrollBottom();
+    };
+    if (!navigator.onLine) {
+      showError('No internet right now. AI needs internet.');
+      return;
+    }
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 45000);
+      const res = await fetch(form.action || location.pathname, {
+        method: 'POST', body: body, signal: ctrl.signal,
+        headers: {'X-Requested-With': 'fetch'},
+        credentials: 'same-origin', cache: 'no-store',
+      });
+      clearTimeout(timer);
+      let data = {};
+      try { data = await res.json(); } catch (e) {}
+      if (!res.ok || !data.answer) {
+        throw new Error(data.error ||
+          ('Server error ' + res.status));
+      }
+      thinking.textContent = data.answer;
+      scrollBottom();
+      input.focus({preventScroll: true});
+    } catch (err) {
+      // Never hang on Thinking: show the error, and if fetch itself
+      // failed, retry once as a plain form POST (full page).
+      if (err && err.name === 'AbortError') {
+        showError('AI took too long to answer.');
+      } else if (err instanceof TypeError) {
+        thinking.textContent = 'Connection problem — sending ' +
+          'again the simple way…';
+        input.value = text;
+        plainFallback = true;
+        form.submit();
+      } else {
+        showError(err.message || 'Something went wrong.');
+      }
+    }
   });
 })();
 </script>
