@@ -60,10 +60,26 @@ Confirmed due above counts Accepted entries only.</p>
   </div>
   <div class="card">
     <h2>💵 Record payment</h2>
-    <p class="muted">Search the customer by mobile number, open the
-    account, write the paid amount here. Partial payment is fine —
-    due ৳100, paid ৳60, remaining due ৳40 is calculated
-    automatically. Fully paid shows due ৳0.</p>
+    <p class="muted">One tap if they paid everything — or write any
+    amount. Partial payment is fine: due ৳100, paid ৳60, remaining
+    due ৳40 is calculated automatically. Fully paid shows due ৳0.
+    Proof email goes to the customer automatically.</p>
+    {% if due > 0 %}
+    <form method="post" data-offline-form data-customer-id="{{ customer.pk }}"
+          style="display:inline">
+      {% csrf_token %}
+      <input type="hidden" name="kind" value="payment">
+      <input type="hidden" name="amount" value="{{ due }}">
+      <button type="submit" class="btn-green">💵 Paid full ৳{{ due }} — one tap</button>
+    </form>
+    <form method="post" data-offline-form data-customer-id="{{ customer.pk }}"
+          style="display:inline">
+      {% csrf_token %}
+      <input type="hidden" name="kind" value="payment">
+      <input type="hidden" name="amount" value="{% widthratio due 2 1 %}">
+      <button type="submit" class="btn-ghost">Paid half ৳{% widthratio due 2 1 %}</button>
+    </form>
+    {% endif %}
     <form method="post" data-offline-form data-customer-id="{{ customer.pk }}">
       {% csrf_token %}
       <input type="hidden" name="kind" value="payment">
@@ -108,7 +124,7 @@ Confirmed due above counts Accepted entries only.</p>
                max="{{ h.entry.returnable_amount }}"
                value="{{ h.entry.returnable_amount }}" inputmode="decimal"
                aria-label="Return amount">
-        <button type="submit" class="btn-ghost">↩ Return</button>
+        <button type="submit" class="btn-ghost">↩ Return full — one tap</button>
       </form>
       {% endif %}
       {% if h.entry.status == 'pending' or h.entry.status == 'disputed' %}

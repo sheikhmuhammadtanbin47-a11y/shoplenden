@@ -6,9 +6,10 @@
 <!-- 1) Search bar at the top: mobile number -> customer account -->
 <div class="card">
   <form method="get">
-    <label>🔍 Search customer by mobile number (or name)</label>
+    <label>🔍 Search customer by mobile number (or name) — list below
+    filters as you type</label>
     <input name="q" value="{{ query }}" inputmode="tel"
-           placeholder="01XXXXXXXXX" autofocus>
+           data-quick-search placeholder="01XXXXXXXXX / Rahim" autofocus>
     <button type="submit">Search</button>
     {% if query %}<a class="btn btn-ghost" href="{% url 'dashboard' %}">Clear</a>{% endif %}
   </form>
@@ -40,12 +41,30 @@
     <div class="muted">Pending — not yet Accepted by customers</div></div>
 </div>
 
+<!-- Auto needs-attention strip: everything important, one glance -->
+<div class="attention" style="margin:14px 0">
+  <a href="{% url 'ai_bot' %}">🤖 Ask AI Assistant</a>
+  {% if alarm_rows %}<a class="hot" href="#alarm">🚨 Alarm: {{ alarm_rows|length }}</a>{% endif %}
+  {% if not_accepted_count %}<a class="warm" href="#reminders">⏳ Not accepted: {{ not_accepted_count }}</a>{% endif %}
+  {% if disputed_count %}<a class="hot" href="#disputed">⚠️ Disputed: {{ disputed_count }}</a>{% endif %}
+  {% if pending_emails %}<a href="#pending-emails">✉️ Emails waiting: {{ pending_emails|length }} (auto)</a>{% endif %}
+</div>
+
 {% if not_accepted %}
-<div class="card" style="border:2px solid #f59e0b">
-  <h2>⏳ Not accepted yet ({{ not_accepted|length }})</h2>
+<div class="card" id="reminders" style="border:2px solid #f59e0b">
+  <h2>⏳ Reminder list — not accepted yet ({{ not_accepted_count }})</h2>
   <p class="muted">These entries are Pending until the customer taps
-  Accept in the app. They are not final due yet. Remind the customer
-  next time they come.</p>
+  Accept in the app. They are not final due yet. Oldest first —
+  remind these customers when they come. Their daily summary email
+  also reminds them automatically.</p>
+  <table><tr><th>Customer</th><th>Mobile</th><th>Waiting</th><th>Entries</th><th>Pending amount</th></tr>
+  {% for g in reminder_rows %}
+  <tr><td><a href="{% url 'customer_detail' g.customer.pk %}">{{ g.customer.first_name }}</a></td>
+      <td>{{ g.customer.mobile }}</td>
+      <td>{% if g.waiting_days >= 3 %}<span class="badge badge-overdue">{{ g.waiting_days }} days</span>{% else %}{{ g.waiting_days }} days{% endif %}</td>
+      <td>{{ g.count }}</td><td>৳{{ g.amount }}</td></tr>
+  {% endfor %}</table>
+  <details><summary class="muted">All pending entries</summary>
   <table><tr><th>Customer</th><th>Mobile</th><th>Type</th><th>Item</th><th>Amount</th><th>When</th></tr>
   {% for e in not_accepted %}
   <tr><td><a href="{% url 'customer_detail' e.customer.pk %}">{{ e.customer.first_name }}</a></td>
@@ -53,11 +72,12 @@
       <td>{{ e.item }}{{ e.note }}</td><td>৳{{ e.amount }}</td>
       <td>{{ e.created_at|date:"d M, h:i A" }}</td></tr>
   {% endfor %}</table>
+  </details>
 </div>
 {% endif %}
 
 {% if disputed_entries %}
-<div class="card" style="border:2px solid #dc2626">
+<div class="card" id="disputed" style="border:2px solid #dc2626">
   <h2>🚨 Disputed by customers ({{ disputed_entries|length }})</h2>
   <p class="muted">Frozen entries — customer says these are wrong.
   Records are never deleted. Talk to the customer, then Withdraw if
@@ -72,7 +92,7 @@
 {% endif %}
 
 {% if alarm_rows %}
-<div class="card" style="border:2px solid #dc2626">
+<div class="card" id="alarm" style="border:2px solid #dc2626">
   <h2>🚨 Alarm — due over 30 days and over ৳1000</h2>
   <p class="muted">These customers have not paid in 30+ days and owe
   more than ৳1000. Only you (the shopkeeper) see this alarm — the
@@ -88,45 +108,53 @@
 {% endif %}
 
 {% if pending_emails %}
-<div class="card">
-  <h2>✉️ Gmail summaries waiting to send ({{ pending_emails|length }})</h2>
-  {% if not smtp_configured %}
-  <p class="muted">Email sending is not set up yet, so these summaries
-  are safely queued here — not sent, not lost. Set
-  <code>EMAIL_HOST</code>, <code>EMAIL_HOST_USER</code> and
-  <code>EMAIL_HOST_PASSWORD</code> (free Gmail App Password) in the
-  Render Environment and they will go out.</p>
-  {% endif %}
-  <form method="post" action="{% url 'send_pending_emails' %}">
-    {% csrf_token %}
-    <button type="submit">📨 Send pending emails now</button>
-  </form>
-  <table><tr><th>Customer</th><th>Gmail</th><th>Total baki</th><th>Paid</th><th>Due</th><th>Status</th><th>Last error</th></tr>
-  {% for s in pending_emails %}
-  <tr><td>{{ s.customer.first_name }}</td>
-      <td>{{ s.to_email|default:"Gmail not saved" }}</td>
-      <td>৳{{ s.total_baki }}</td><td class="paid">৳{{ s.total_paid }}</td>
-      <td class="due">৳{{ s.due }}</td><td>{{ s.get_status_display }}</td>
-      <td>{{ s.error|default:"—" }}</td></tr>
-  {% endfor %}</table>
+<div class="card" id="pending-emails">
+  <p class="muted">✉️ {{ pending_emails|length }} proof email(s) waiting.
+  No need to send separately — mail goes automatically when you press
+  <b>Total</b> / write a payment, and waiting mails retry by
+  themselves when you open this dashboard or write the next entry.
+  {% if not email_configured %}Email sending is not set up yet, so
+  these are safely queued — not sent, not lost.{% endif %}</p>
+  <details>
+    <summary class="muted">Details</summary>
+    <table><tr><th>Customer</th><th>Gmail</th><th>Due</th><th>Status</th><th>Last error</th></tr>
+    {% for s in pending_emails %}
+    <tr><td>{{ s.customer.first_name }}</td>
+        <td>{{ s.to_email|default:"Gmail not saved" }}</td>
+        <td class="due">৳{{ s.due }}</td><td>{{ s.get_status_display }}</td>
+        <td>{{ s.error|default:"—" }}</td></tr>
+    {% endfor %}</table>
+  </details>
 </div>
 {% endif %}
 
 <!-- 3) All customers -->
 <div class="card">
   <h2>All customers</h2>
-  <table><tr><th>Name</th><th>Mobile</th><th>Gmail</th><th>Password</th><th>Total baki</th><th>Paid</th><th>Due</th></tr>
+  <p class="muted">Alarm first, then overdue, then biggest due —
+  automatically. Red = alarm (30+ days, over ৳1000), amber =
+  overdue 30+ days.</p>
+  <table><tr><th>Name</th><th>Mobile</th><th>Total baki</th><th>Paid</th><th>Due</th><th>Quick</th></tr>
   {% for r in rows %}
-  <tr>
+  <tr data-search-row="{{ r.customer.first_name }} {{ r.customer.mobile }}"
+      class="{% if r.alarm %}row-alarm{% elif r.overdue %}row-overdue{% elif r.not_accepted_count %}row-pending{% endif %}">
     <td><a href="{% url 'customer_detail' r.customer.pk %}">{{ r.customer.first_name }}</a>
-        {% if r.alarm %} 🚨{% endif %}</td>
+        {% if r.alarm %}<span class="badge badge-alarm">🚨 Alarm {{ r.alarm_age_days }}d</span>
+        {% elif r.overdue %}<span class="badge badge-overdue">Overdue {{ r.alarm_age_days }}d</span>{% endif %}
+        {% if r.not_accepted_count %}<span class="badge">⏳ {{ r.not_accepted_count }} pending</span>{% endif %}</td>
     <td>{{ r.customer.mobile }}</td>
-    <td>{{ r.customer.email|default:"—" }}</td>
-    <td>{% if r.customer.password_set %}✅{% else %}⏳{% endif %}</td>
     <td>৳{{ r.total_baki }}</td><td class="paid">৳{{ r.total_paid }}</td>
     <td class="due">৳{{ r.due }}</td>
+    <td>{% if r.due > 0 %}
+      <form method="post" action="{% url 'customer_detail' r.customer.pk %}"
+            data-offline-form data-customer-id="{{ r.customer.pk }}">
+        {% csrf_token %}
+        <input type="hidden" name="kind" value="payment">
+        <input type="hidden" name="amount" value="{{ r.due }}">
+        <button type="submit" class="btn-green">💵 Paid full ৳{{ r.due }}</button>
+      </form>{% endif %}</td>
   </tr>
-  {% empty %}<tr><td colspan="7" class="muted">No customers yet.
+  {% empty %}<tr><td colspan="6" class="muted">No customers yet.
     <a href="{% url 'customers' %}">Add your first customer</a>.</td></tr>
   {% endfor %}</table>
 </div>

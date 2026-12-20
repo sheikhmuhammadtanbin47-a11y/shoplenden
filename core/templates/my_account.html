@@ -4,6 +4,19 @@
 <h1>My Account</h1>
 <p class="muted">{{ user.first_name }} · {{ user.mobile }}
   {% if user.shop %}· {{ user.shop.name }}{% endif %}</p>
+{% if due > 0 or not_accepted_count %}
+<div class="card" style="border:2px solid #f59e0b">
+  <h2>🔔 Reminder</h2>
+  {% if due > 0 %}<p>Your due at {{ user.shop.name }} is
+  <b class="due">৳{{ due }}</b>. Please pay when you can — thank you.</p>{% endif %}
+  {% if not_accepted_count %}<p>{{ not_accepted_count }} entr{{ not_accepted_count|pluralize:"y,ies" }}
+  waiting for your Accept below — one tap and it is done.</p>{% endif %}
+</div>
+{% elif due == 0 %}
+<div class="card" style="border:2px solid #22c55e">
+  <p>✅ Your due is <b>৳0</b> — fully paid. Thank you!</p>
+</div>
+{% endif %}
 <div class="grid">
   <div class="card"><div class="big">৳<span data-live="due">{{ due }}</span></div>
     <div class="muted">Your due now (baki)</div></div>
@@ -23,7 +36,12 @@
   correct — only then it becomes final. Tap <b>Dispute</b> if wrong;
   it will freeze and the shopkeeper will see it. You can do this
   later at home, no hurry. A proof email with shop name and
-  shopkeeper Gmail was sent/queued to your Gmail.</p>
+  shopkeeper Gmail was sent to your Gmail automatically.</p>
+  <form method="post" action="{% url 'entry_accept_all' %}">
+    {% csrf_token %}
+    <button type="submit" class="btn-green" style="width:100%">
+      ✅ Accept all ({{ not_accepted_count }}) — one tap</button>
+  </form>
   {% for e in pending_entries %}
   <div class="card">
     <p><b>{% if e.kind == 'baki' %}Baki{% elif e.kind == 'return' %}↩ Return{% else %}Payment{% endif %}

@@ -31,6 +31,16 @@ label{font-size:14px;color:#cbd5e1}
 .returned{text-decoration:line-through;opacity:.65}
 .badge{display:inline-block;padding:2px 8px;border-radius:999px;background:#7c2d12;color:#fed7aa;font-size:12px;font-weight:700}
 .badge-ret{background:#14532d;color:#bbf7d0}
+.badge-alarm{background:#7f1d1d;color:#fecaca}
+.badge-overdue{background:#713f12;color:#fde68a}
+tr.row-alarm{background:rgba(220,38,38,.14)}
+tr.row-overdue{background:rgba(245,158,11,.12)}
+tr.row-pending{background:rgba(59,130,246,.08)}
+.attention{display:flex;gap:10px;flex-wrap:wrap}
+.attention a{background:#16213a;border:1px solid #1e293b;border-radius:12px;
+  padding:10px 14px;color:#e2e8f0;font-weight:700}
+.attention a.hot{border-color:#dc2626;color:#fecaca}
+.attention a.warm{border-color:#f59e0b;color:#fde68a}
 </style>
 </head>
 <body>
@@ -47,6 +57,7 @@ label{font-size:14px;color:#cbd5e1}
     {% if user.is_shop_side %}
     <a href="{% url 'dashboard' %}">Dashboard</a>
     <a href="{% url 'customers' %}">Customers</a>
+    <a href="{% url 'ai_bot' %}">🤖 AI Assistant</a>
     {% else %}
     <a href="{% url 'my_account' %}">My Account</a>
     {% endif %}
@@ -195,6 +206,26 @@ document.addEventListener('input', ev => {
     .reduce((s, i) => s + (parseFloat(i.value) || 0), 0);
   const el = form.querySelector('.items-total');
   if (el) el.textContent = total;
+});
+// ---- Quick search: type in the search box and the customer list
+// below filters instantly (name or mobile), no button press needed.
+// Pressing Enter still does the full server search.
+document.querySelectorAll('[data-quick-search]').forEach(input => {
+  input.addEventListener('input', () => {
+    const q = input.value.trim().toLowerCase();
+    document.querySelectorAll('[data-search-row]').forEach(row => {
+      row.style.display =
+        !q || row.dataset.searchRow.toLowerCase().includes(q)
+          ? '' : 'none';
+    });
+  });
+});
+document.addEventListener('keydown', ev => {
+  if (ev.key === '/' && !['INPUT','TEXTAREA','SELECT'].includes(
+        document.activeElement.tagName)) {
+    const box = document.querySelector('[data-quick-search]');
+    if (box) { ev.preventDefault(); box.focus(); }
+  }
 });
 // ---- Instant updates: poll every 5 seconds, update numbers in place;
 // reload history automatically when a new entry appears (unless the
