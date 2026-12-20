@@ -44,20 +44,31 @@
    থেকে হয়েছে, তখন সে ব্যবস্থা নিতে পারবে। Offline-এ mail queue
    হয়ে sync-এ যাবে।
 
-## Gmail পাঠানোর ব্যবস্থা (free, সৎ কথা)
+## Gmail পাঠানোর ব্যবস্থা (Brevo, free, সৎ কথা)
 
-Mail সত্যি সত্যি যাবে শুধু Render Environment-এ SMTP বসালে
-(code/GitHub/chat-এ কখনো নয়):
+Render free-তে সরাসরি Gmail SMTP দিয়ে mail যায় না (Render বাইরের
+SMTP port বন্ধ রাখে, "Network is unreachable" error আসে)। তাই mail
+যাবে **Brevo** দিয়ে HTTPS-এ, free account-এই হবে:
 
-- `EMAIL_HOST=smtp.gmail.com`, `EMAIL_PORT=587`, `EMAIL_USE_TLS=True`
-- `EMAIL_HOST_USER=<দোকানদারের Gmail>`
-- `EMAIL_HOST_PASSWORD=<Gmail App Password>` — free: Google Account
-  → Security → 2-Step Verification → App passwords থেকে বানাতে হয়।
-  এটা সাধারণ Gmail password না।
-- `SHOP_GMAIL=<দোকানদারের Gmail>`
+১. **brevo.com**-এ free account খোলো (নিজের Gmail দিয়ে sign up)।
+২. Brevo-তে **Senders & IP** (বা Settings → Senders) থেকে নিজের
+   Gmailটা sender হিসেবে যোগ করে verify করো (Brevo ওই Gmail-এ
+   একটা code/link পাঠাবে, সেটা দিয়ে confirm করো)। Verify না করলে
+   mail যাবে না।
+৩. Brevo-তে **SMTP & API** → **API Keys** থেকে নতুন API key বানাও,
+   copy করে রাখো। কাউকে পাঠাইও না, screenshot দিও না।
+৪. Render → shoplenden → **Environment**-এ বসাও:
+   - `BREVO_API_KEY=<copy করা API key>`
+   - `SHOP_GMAIL=<verify করা দোকানদারের Gmail>`
+৫. **Save, rebuild, and deploy** করো। Deploy Live হলে dashboard-এ
+   **Send pending emails now** চাপো — জমে থাকা mail যাবে।
 
-এগুলো না বসালে হিসাবগুলো dashboard-এ **PENDING** হয়ে জমা থাকবে —
-হারাবে না, মিথ্যা "sent"ও দেখাবে না। বসিয়ে redeploy করলেই যাবে।
+`BREVO_API_KEY` না থাকলে পুরনো Gmail SMTP ব্যবস্থা fallback হিসেবে
+থাকবে (`EMAIL_HOST=smtp.gmail.com`, `EMAIL_PORT=587`,
+`EMAIL_USE_TLS=True`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`
+App Password), কিন্তু Render free-তে SMTP আটকায় বলে Brevo-ই আসল
+পথ। কোনোটাই না বসালে হিসাব dashboard-এ **PENDING** জমা থাকবে —
+হারাবে না, মিথ্যা "sent" দেখাবে না, **Last error**-এ কারণ দেখা যাবে।
 
 ## Offline (MB ছাড়া)
 
@@ -89,7 +100,7 @@ Mail সত্যি সত্যি যাবে শুধু Render Environmen
 ৫. Environment-এ বসাও: `DATABASE_URL` (Neon string),
    `DEMO_PASSWORD` (নিজের শক্ত password, কাউকে বলো না),
    `SECRET_KEY` (Render generate), `DEBUG=False`,
-   `PYTHON_VERSION=3.12.3`, `SHOP_GMAIL`, আর উপরের `EMAIL_*`গুলো।
+   `PYTHON_VERSION=3.12.3`, `SHOP_GMAIL`, আর উপরের `BREVO_API_KEY`।
 ৬. Deploy হলে site খুলে owner mobile `01700000001` আর তোমার
    `DEMO_PASSWORD` দিয়ে login করো। অথবা login page থেকে নিজের
    আসল দোকানের account খোলো (number + Gmail)।
@@ -105,7 +116,7 @@ Demo customer: `01811111111` (বাকি ৬০০), `01822222222` (alarm demo
 - প্রথমবার খোলা/install আর customer-এর প্রথম login (password
   বসানো)-এ internet লাগবে; তারপর cached হিসাব offline দেখা যাবে।
 - Offline-এ খোলা customer ID sync হওয়ার পর login করতে পারবে।
-- Gmail-এ হিসাব যাবে শুধু উপরের free App Password ব্যবস্থা বসালে;
+- Gmail-এ হিসাব যাবে শুধু উপরের free Brevo ব্যবস্থা বসালে;
   না বসালে dashboard-এ pending জমা থাকবে।
 - রোজের daily summary-র জন্য দিনে একবার
   `send_email_summaries --daily` চালাতে হয়; Total/payment-এর mail
@@ -122,3 +133,5 @@ Customer মাল ফেরত দিলে দোকানদার তার 
 দেখাবে, Returned লেখা থাকবে, history মুছবে না, বাকি কমে যাবে।
 Customer app-এ Accept করলেই পাকা হবে, Gmail-এ proof mail যাবে।
 Offline-এও Return লেখা যাবে, internet এলে sync হবে।
+
+App Password-এর ফাঁকা জায়গা নিজে নিজে মুছে যাবে। Mail না গেলে দোকানদারের dashboard-এ pending mail-এর পাশে **Last error** কারণ দেখা যাবে, আর **Send pending emails now** button চাপলে আবার পাঠানোর চেষ্টা হবে।

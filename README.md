@@ -54,26 +54,33 @@ SMS cost. Account info goes to the customer's Gmail instead.
    emails proof to the customer Gmail: shop name, shopkeeper Gmail,
    items, amount, new total due, date/time — so a victim of a false
    due knows exactly which shop/Gmail did it and can act. Offline
-   proof emails queue and send on sync; without SMTP they stay
+   proof emails queue and send on sync; without Brevo/SMTP they stay
    honestly PENDING.
 
-## Gmail sending setup (free, honest)
+## Gmail sending setup (Brevo HTTPS, free, honest)
 
-Email actually sends only when SMTP is set in the Render Environment
-(never in code/GitHub/chat):
+Render free blocks outgoing SMTP ("Network is unreachable"), so
+proof email sends through the **Brevo transactional HTTPS API**:
 
-- `EMAIL_HOST=smtp.gmail.com`
-- `EMAIL_PORT=587`
-- `EMAIL_USE_TLS=True`
-- `EMAIL_HOST_USER=<shopkeeper Gmail>`
-- `EMAIL_HOST_PASSWORD=<Gmail App Password>` — free: Google Account
-  → Security → 2-Step Verification → App passwords → create one for
-  ShopPulse. It is **not** the normal Gmail password.
-- `SHOP_GMAIL=<shopkeeper Gmail>` (shown as the shop Gmail / Reply-To)
+1. Create a free account at **brevo.com** (sign up with your Gmail).
+2. In Brevo **Senders & IP**, add and verify your shop Gmail as a
+   sender (Brevo emails a code/link to confirm). Unverified senders
+   cannot send.
+3. In Brevo **SMTP & API → API Keys**, create an API key and copy it.
+   Never share it or screenshot it.
+4. In Render → Environment set:
+   - `BREVO_API_KEY=<the API key>`
+   - `SHOP_GMAIL=<the verified shop Gmail>` (sender; falls back to
+     `EMAIL_HOST_USER`)
+5. Save/rebuild/deploy, then press **Send pending emails now** on
+   the dashboard to flush the queue.
 
-Without these, summaries stay safely **PENDING** on the shopkeeper
-dashboard — queued, visible, never faked as sent. Setting the env
-vars and redeploying (or running `send_email_summaries`) sends them.
+Without `BREVO_API_KEY`, Gmail SMTP remains as fallback
+(`EMAIL_HOST=smtp.gmail.com`, `EMAIL_PORT=587`, `EMAIL_USE_TLS=True`,
+`EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD` App Password) — but SMTP
+is blocked on Render free, so Brevo is the working path there.
+With neither configured, summaries stay safely **PENDING** on the
+dashboard with the last error shown — never faked as sent.
 
 ## Offline-first (installable app / PWA)
 
@@ -128,7 +135,7 @@ data; real customers get real Gmails at ID creation.
 4. Environment variables: `DATABASE_URL` (Neon string),
    `DEMO_PASSWORD` (your own strong password, never share),
    `SECRET_KEY` (Render can generate), `DEBUG=False`,
-   `PYTHON_VERSION=3.12.3`, `SHOP_GMAIL`, and the `EMAIL_*` vars
+   `PYTHON_VERSION=3.12.3`, `SHOP_GMAIL`, and `BREVO_API_KEY`
    above for Gmail sending.
 5. Deploy. Open the site once on the shop phone with internet, tap
    **Install app**, then it works offline. Or create your real shop
@@ -140,12 +147,12 @@ data; real customers get real Gmails at ID creation.
 python manage.py test
 ```
 
-37 tests: partial payment (1000−400=600, 100−60=40, due 0), returns
+41 tests: partial payment (1000−400=600, 100−60=40, due 0), returns
 (full/partial math, crossed-out display both sides, over-return
 blocked, dispute freeze, proof email, offline sync dedupe),
 Accept/Dispute anti-fraud, Total/Add
-multi-item flow + old/new due + email queue, real send with SMTP
-configured, daily summaries, Gmail-required account creation
+multi-item flow + old/new due + email queue, real send with SMTP/Brevo
+configured (mocked), daily summaries, Gmail-required account creation
 (shopkeeper/customer/staff/offline), customer sets own min-8
 password, one-number-one-account, alarm rule (>30 days and >৳1000,
 shopkeeper only), dashboard order (search → total due → all
@@ -157,8 +164,8 @@ installable PWA manifest/service worker, logout.
 - First load/install and the customer's first login (setting their
   password) need internet; after that the cached view works offline.
 - Offline-created customer login starts working after sync.
-- Gmail summaries send only with the free Gmail App Password SMTP
-  setup above; otherwise they stay pending on the dashboard.
+- Gmail summaries send only with the free Brevo setup above
+  (SMTP fallback is blocked on Render free); otherwise they stay pending on the dashboard.
 - Daily summaries need `send_email_summaries --daily` run once a day
   (e.g. a free pinger/cron); Total/payment summaries go immediately
   when online, no scheduler needed.
@@ -167,3 +174,5 @@ installable PWA manifest/service worker, logout.
   from the browser's "Install app" prompt.
 - Free Render instances sleep when idle, so first online load can be
   slow; offline use is unaffected.
+
+App Password spaces are removed automatically. If a proof email does not arrive, open the shopkeeper dashboard: the pending-email card shows the last error reason (password redacted) and a **Send pending emails now** button retries the queue.

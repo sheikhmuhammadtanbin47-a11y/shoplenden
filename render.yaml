@@ -14,6 +14,7 @@ services:
         generateValue: true
       # Set these yourself in the Render dashboard (never in code/GitHub):
       # DATABASE_URL (Neon Postgres), DEMO_PASSWORD (demo login password, never share),
-      # SHOP_GMAIL (shopkeeper Gmail), and for sending Gmail summaries:
-      # EMAIL_HOST=smtp.gmail.com, EMAIL_PORT=587, EMAIL_USE_TLS=True,
-      # EMAIL_HOST_USER=<shop gmail>, EMAIL_HOST_PASSWORD=<Gmail App Password>
+      # SHOP_GMAIL (verified shopkeeper Gmail), and for sending proof
+      # email on Render free (SMTP blocked): BREVO_API_KEY from brevo.com.
+      # SMTP fallback vars: EMAIL_HOST, EMAIL_PORT, EMAIL_USE_TLS,
+      # EMAIL_HOST_USER, EMAIL_HOST_PASSWORD (Gmail App Password)
