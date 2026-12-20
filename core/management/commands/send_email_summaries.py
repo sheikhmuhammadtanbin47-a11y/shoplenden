@@ -1,14 +1,14 @@
 """Retry queued Gmail summaries.
 
-Run after setting EMAIL_HOST / EMAIL_HOST_USER /
-EMAIL_HOST_PASSWORD (Gmail App Password) in Render Environment, or
-any time summaries are pending. Without SMTP settings nothing is
-sent and summaries stay honestly PENDING.
+Run after setting BREVO_API_KEY (preferred on Render free) or
+EMAIL_HOST / EMAIL_HOST_USER / EMAIL_HOST_PASSWORD (Gmail App
+Password) in Render Environment, or any time summaries are pending.
+Without either, nothing is sent and summaries stay honestly PENDING.
 """
 from django.core.management.base import BaseCommand
 
-from core.emails import (queue_daily_summaries, send_pending,
-                         smtp_configured)
+from core.emails import (email_configured, queue_daily_summaries,
+                         send_pending)
 from core.models import EmailSummary
 
 
@@ -26,12 +26,13 @@ class Command(BaseCommand):
             queued = queue_daily_summaries()
             self.stdout.write(f"Queued {queued} daily summar"
                               f"{'y' if queued == 1 else 'ies'}.")
-        if not smtp_configured():
+        if not email_configured():
             pending = EmailSummary.objects.filter(
                 status__in=[EmailSummary.Status.PENDING,
                             EmailSummary.Status.FAILED]).count()
             self.stdout.write(self.style.WARNING(
-                f"SMTP is not configured (EMAIL_HOST etc. missing); "
+                f"Email is not configured (BREVO_API_KEY / EMAIL_HOST "
+                f"etc. missing); "
                 f"{pending} summar{'y' if pending == 1 else 'ies'} "
                 f"stay pending. Nothing was sent."))
             return
