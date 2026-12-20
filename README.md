@@ -33,11 +33,14 @@ SMS cost. Account info goes to the customer's Gmail instead.
    30 days **and** more than ৳1000, an alarm card on the shopkeeper
    dashboard lists who and how much. The customer does **not** see
    this alarm.
-8. **Gmail summaries:** every Total/payment emails the customer
-   total baki, total paid and remaining due (due ৳0 when fully paid)
-   to their Gmail, from the shopkeeper's Gmail, when online. Offline
-   entries queue the summary and it goes out on sync. A daily summary
-   can be queued with `python manage.py send_email_summaries --daily`.
+8. **Gmail summaries — fully automatic, no separate sending:**
+   pressing **Total** / writing a payment or return emails the
+   customer by itself (total baki, paid, remaining due; due ৳0
+   when fully paid). There is no "send email" button. Waiting
+   mails retry automatically on the next entry, on sync, and when
+   the dashboard is opened. Offline entries queue and go out on
+   sync. Opening the dashboard on a new day also queues+sends each
+   customer's daily summary automatically (once per day).
 
 9. **Returns (goods given back):** in the customer's history, press
    **Return** on that baki item (partial amount allowed). The item is
@@ -72,8 +75,8 @@ proof email sends through the **Brevo transactional HTTPS API**:
    - `BREVO_API_KEY=<the API key>`
    - `SHOP_GMAIL=<the verified shop Gmail>` (sender; falls back to
      `EMAIL_HOST_USER`)
-5. Save/rebuild/deploy, then press **Send pending emails now** on
-   the dashboard to flush the queue.
+5. Save/rebuild/deploy, then just open the dashboard — waiting
+   mails send automatically. No button to press.
 
 Without `BREVO_API_KEY`, Gmail SMTP remains as fallback
 (`EMAIL_HOST=smtp.gmail.com`, `EMAIL_PORT=587`, `EMAIL_USE_TLS=True`,
@@ -95,6 +98,41 @@ dashboard with the last error shown — never faked as sent.
   customer/entry carries a client-generated UUID, so syncing twice
   never double-counts money.
 - Clear offline banner, pending-sync count and "last synced" time.
+
+## 🤖 AI Assistant (shopkeeper chatbot)
+
+Top menu **🤖 AI Assistant**: ask anything shop-related in Bangla,
+English or Banglish — "kara baki ache list dao", "alarm list",
+"ke accept koreni", "ajke koto collection", "Rahim er baki koto"
+(name or mobile) — and the bot answers with separate lists from
+live shop data, so no searching around. Muse-style chat: input
+clears after asking, stays at the bottom, quick-ask buttons.
+
+Free multi-provider chain (same as EduPulse): **Gemini → Groq →
+OpenRouter → Mistral**. Set any of these in Render Environment
+(never in code/GitHub/chat): `GEMINI_API_KEY`, `GROQ_API_KEY`,
+`OPENROUTER_API_KEY`, `MISTRAL_API_KEY` (optional `*_MODEL`
+overrides). The bot is told never to invent numbers and only ever
+sees this shop's data. **With no AI key it still answers** the
+same lists from live data with built-in rules.
+
+## Automation (no hassle for the shopkeeper)
+
+- Proof email sends itself on Total/payment/return; waiting mails
+  auto-retry on write, sync and dashboard open. No send button.
+- Daily summary email queues+sends itself when the dashboard is
+  opened on a new day (once per customer per day).
+- Dashboard needs-attention strip: alarm / not-accepted / disputed
+  counts at a glance; customer list auto-sorted alarm → overdue →
+  biggest due, red/amber highlighting (overdue = 30+ days).
+- Auto reminder list: who has not Accepted yet, grouped by
+  customer, oldest first, waiting days shown.
+- Quick search: customer list filters as you type (name/mobile).
+- One-tap **Paid full** (dashboard/customers/customer page),
+  Paid half, one-tap Return full, customer one-tap **Accept all**.
+- Auto totals everywhere: dashboard, customers page, customer
+  account, customer reminder card (due + pending) on app open.
+- Live 5-second updates, offline queue + instant sync (below).
 
 ## Instant updates
 
@@ -135,8 +173,10 @@ data; real customers get real Gmails at ID creation.
 4. Environment variables: `DATABASE_URL` (Neon string),
    `DEMO_PASSWORD` (your own strong password, never share),
    `SECRET_KEY` (Render can generate), `DEBUG=False`,
-   `PYTHON_VERSION=3.12.3`, `SHOP_GMAIL`, and `BREVO_API_KEY`
-   above for Gmail sending.
+   `PYTHON_VERSION=3.12.3`, `SHOP_GMAIL`, `BREVO_API_KEY`
+   above for Gmail sending, and AI keys (`GEMINI_API_KEY` and/or
+   `GROQ_API_KEY` / `OPENROUTER_API_KEY` / `MISTRAL_API_KEY`) for
+   the AI Assistant (optional — rules fallback without).
 5. Deploy. Open the site once on the shop phone with internet, tap
    **Install app**, then it works offline. Or create your real shop
    account from the login page (mobile + Gmail).
@@ -147,7 +187,7 @@ data; real customers get real Gmails at ID creation.
 python manage.py test
 ```
 
-41 tests: partial payment (1000−400=600, 100−60=40, due 0), returns
+57 tests: partial payment (1000−400=600, 100−60=40, due 0), returns
 (full/partial math, crossed-out display both sides, over-return
 blocked, dispute freeze, proof email, offline sync dedupe),
 Accept/Dispute anti-fraud, Total/Add
@@ -157,7 +197,14 @@ configured (mocked), daily summaries, Gmail-required account creation
 password, one-number-one-account, alarm rule (>30 days and >৳1000,
 shopkeeper only), dashboard order (search → total due → all
 customers), isolation, offline sync dedupe, live stats, snapshot,
-installable PWA manifest/service worker, logout.
+installable PWA manifest/service worker, logout, AI bot
+(no-key Bangla/Banglish/English lists, customer lookup, isolation,
+Gemini mock + Groq fallback chain, customer blocked/staff allowed,
+chat UI), automation (no manual email button/endpoint, auto-retry
+on dashboard load and on write, new-day daily summary once +
+shop-scoped, reminder grouping, overdue/alarm highlighting,
+one-tap paid-full, customers auto totals, customer reminder card
++ Accept all).
 
 ## Honest limitations
 
@@ -166,13 +213,16 @@ installable PWA manifest/service worker, logout.
 - Offline-created customer login starts working after sync.
 - Gmail summaries send only with the free Brevo setup above
   (SMTP fallback is blocked on Render free); otherwise they stay pending on the dashboard.
-- Daily summaries need `send_email_summaries --daily` run once a day
-  (e.g. a free pinger/cron); Total/payment summaries go immediately
-  when online, no scheduler needed.
+- Daily summaries go automatically when the shopkeeper opens the
+  dashboard on a new day (or via `send_email_summaries --daily`
+  command/cron); if nobody opens the dashboard that day, that
+  day's summary waits. Total/payment proof mail is immediate.
+- AI Assistant needs internet for the AI providers; offline it
+  cannot answer (the rest of the app works offline).
 - No SMS/WhatsApp sending (by design — it costs money).
 - This is an installable PWA app, not a Play Store app; install is
   from the browser's "Install app" prompt.
 - Free Render instances sleep when idle, so first online load can be
   slow; offline use is unaffected.
 
-App Password spaces are removed automatically. If a proof email does not arrive, open the shopkeeper dashboard: the pending-email card shows the last error reason (password redacted) and a **Send pending emails now** button retries the queue.
+App Password spaces are removed automatically. If a proof email does not arrive, just open the shopkeeper dashboard: waiting mails retry automatically and the quiet pending card shows the last error reason (password redacted) under Details.

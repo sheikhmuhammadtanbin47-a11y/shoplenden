@@ -29,9 +29,14 @@
 ৭. **🚨 Alarm (শুধু দোকানদার দেখবে):** কারো বাকি ৩০ দিনের বেশি আর
    ১০০০ টাকার বেশি হলে dashboard-এ alarm চিহ্নসহ দেখাবে কারা কারা
    ৩০ দিনেও শোধ করেনি, কার কত বাকি। Customer এটা দেখবে না।
-৮. **Gmail-এ হিসাব:** প্রতিটা Total/payment-এ customer-এর Gmail-এ
-   যাবে মোট বাকি, শোধ আর বাকি রইল কত (পুরো শোধে due ০)।
-   Offline থাকলে জমা থাকবে, sync হলেই যাবে।
+৮. **Gmail-এ হিসাব — পুরো automatic, আলাদা করে পাঠাতে হবে না:**
+   **Total** চাপলেই / payment বা return লিখলেই mail নিজে নিজে
+   customer-এর Gmail-এ চলে যাবে (মোট বাকি, শোধ, বাকি রইল কত;
+   পুরো শোধে due ০)। "Email পাঠাও" বলে কোনো button নাই। কোনো
+   mail আটকে থাকলে পরের হিসাব লেখার সময়, sync-এ আর dashboard
+   খুললেই নিজে নিজে আবার যাবে। Offline থাকলে জমা থাকবে, sync
+   হলেই যাবে। নতুন দিনে dashboard খুললেই সবার daily summary
+   mail-ও নিজে নিজে যাবে (দিনে একবার)।
 
 ৯. **Anti-fraud Accept/Dispute + proof email:** দোকানদার বাকি/payment
    লিখলেই সেটা **Pending** থাকবে, customer app-এ এক tap-এ
@@ -60,8 +65,9 @@ SMTP port বন্ধ রাখে, "Network is unreachable" error আসে)�
 ৪. Render → shoplenden → **Environment**-এ বসাও:
    - `BREVO_API_KEY=<copy করা API key>`
    - `SHOP_GMAIL=<verify করা দোকানদারের Gmail>`
-৫. **Save, rebuild, and deploy** করো। Deploy Live হলে dashboard-এ
-   **Send pending emails now** চাপো — জমে থাকা mail যাবে।
+৫. **Save, rebuild, and deploy** করো। Deploy Live হলে শুধু
+   dashboardটা খোলো — জমে থাকা mail নিজে নিজে যাবে, কোনো
+   button চাপতে হবে না।
 
 `BREVO_API_KEY` না থাকলে পুরনো Gmail SMTP ব্যবস্থা fallback হিসেবে
 থাকবে (`EMAIL_HOST=smtp.gmail.com`, `EMAIL_PORT=587`,
@@ -69,6 +75,40 @@ SMTP port বন্ধ রাখে, "Network is unreachable" error আসে)�
 App Password), কিন্তু Render free-তে SMTP আটকায় বলে Brevo-ই আসল
 পথ। কোনোটাই না বসালে হিসাব dashboard-এ **PENDING** জমা থাকবে —
 হারাবে না, মিথ্যা "sent" দেখাবে না, **Last error**-এ কারণ দেখা যাবে।
+
+## 🤖 AI Assistant (দোকানদারের chatbot)
+
+উপরে **🤖 AI Assistant** menu: দোকান নিয়ে যা খুশি জিজ্ঞেস করো,
+বাংলা/English/Banglish যেভাবে খুশি — "কারা বাকি আছে list দাও",
+"alarm list দাও", "কে accept করেনি", "আজকে কত collection",
+"Rahim-এর বাকি কত" (নাম বা number) — bot আলাদা আলাদা list করে
+সাথে সাথে দিয়ে দেবে, দোকানদারকে আলাদা করে খুঁজতে হবে না।
+Muse-এর মতো chat: জিজ্ঞেস করলেই লেখার ঘর খালি, ঘরটা সবসময়
+নিচে থাকবে, quick button-ও আছে।
+
+Free AI chain (EduPulse-এর মতোই): **Gemini → Groq → OpenRouter →
+Mistral**। Render Environment-এ যেকোনোটা বসালেই হবে (কাউকে
+পাঠাইও না, GitHub-এ দিও না): `GEMINI_API_KEY`, `GROQ_API_KEY`,
+`OPENROUTER_API_KEY`, `MISTRAL_API_KEY`। Bot শুধু নিজের দোকানের
+হিসাব দেখবে, সংখ্যা বানিয়ে বলবে না। **কোনো AI key না বসালেও**
+bot একই listগুলো হিসাব থেকে সরাসরি দিয়ে দেবে।
+
+## Automation (দোকানদারের কোনো ঝামেলা নাই)
+
+- Total/payment/return লিখলেই proof mail নিজে যাবে; আটকে থাকা
+  mail পরের লেখায়, sync-এ, dashboard খুললেই নিজে আবার যাবে।
+- নতুন দিনে dashboard খুললেই সবার daily summary mail নিজে যাবে।
+- Dashboard-এর উপরে এক নজরে: alarm কয়জন, accept করেনি কয়টা,
+  disputed কয়টা। Customer list নিজে নিজে সাজানো: alarm আগে,
+  তারপর overdue, তারপর বড় বাকি; লাল/হলুদ রঙে চিহ্নিত।
+- Reminder list: কারা accept করেনি, customer অনুযায়ী গোছানো,
+  পুরনোটা আগে, কত দিন ধরে অপেক্ষা তাও দেখাবে।
+- Quick search: লিখতে লিখতেই customer list ছোট হয়ে আসবে।
+- এক tap-এ **Paid full**, Paid half, Return full; customer-এর
+  এক tap-এ **Accept all**।
+- সব জায়গায় মোট হিসাব নিজে নিজে: dashboard, customers page,
+  customer-এর account; customer app খুললেই reminder card-এ
+  বাকি আর pending দেখাবে।
 
 ## Offline (MB ছাড়া)
 
@@ -100,7 +140,11 @@ App Password), কিন্তু Render free-তে SMTP আটকায় ব
 ৫. Environment-এ বসাও: `DATABASE_URL` (Neon string),
    `DEMO_PASSWORD` (নিজের শক্ত password, কাউকে বলো না),
    `SECRET_KEY` (Render generate), `DEBUG=False`,
-   `PYTHON_VERSION=3.12.3`, `SHOP_GMAIL`, আর উপরের `BREVO_API_KEY`।
+   `PYTHON_VERSION=3.12.3`, `SHOP_GMAIL`, উপরের `BREVO_API_KEY`,
+   আর AI Assistant-এর জন্য `GEMINI_API_KEY` (EduPulse-এর keyটাই
+   আবার বসানো যাবে; চাইলে `GROQ_API_KEY` / `OPENROUTER_API_KEY`
+   / `MISTRAL_API_KEY`-ও)। AI key না বসালেও bot হিসাব থেকে
+   উত্তর দেবে।
 ৬. Deploy হলে site খুলে owner mobile `01700000001` আর তোমার
    `DEMO_PASSWORD` দিয়ে login করো। অথবা login page থেকে নিজের
    আসল দোকানের account খোলো (number + Gmail)।
@@ -118,9 +162,11 @@ Demo customer: `01811111111` (বাকি ৬০০), `01822222222` (alarm demo
 - Offline-এ খোলা customer ID sync হওয়ার পর login করতে পারবে।
 - Gmail-এ হিসাব যাবে শুধু উপরের free Brevo ব্যবস্থা বসালে;
   না বসালে dashboard-এ pending জমা থাকবে।
-- রোজের daily summary-র জন্য দিনে একবার
-  `send_email_summaries --daily` চালাতে হয়; Total/payment-এর mail
-  online থাকলেই সাথে সাথে যায়।
+- রোজের daily summary নতুন দিনে dashboard খুললেই নিজে যাবে;
+  সেদিন কেউ dashboard না খুললে সেদিনের summary অপেক্ষা করবে।
+  Total/payment-এর mail online থাকলেই সাথে সাথে যায়।
+- AI Assistant-এর AI উত্তর পেতে internet লাগবে; বাকি app
+  offline চলবে।
 - SMS/WhatsApp পাঠানো নাই (টাকা লাগে বলে)।
 - এটা install করা যায় এমন PWA app, Play Store-এর app না; browser
   থেকে **Install app** চেপে বসাতে হয়।
@@ -134,4 +180,4 @@ Customer মাল ফেরত দিলে দোকানদার তার 
 Customer app-এ Accept করলেই পাকা হবে, Gmail-এ proof mail যাবে।
 Offline-এও Return লেখা যাবে, internet এলে sync হবে।
 
-App Password-এর ফাঁকা জায়গা নিজে নিজে মুছে যাবে। Mail না গেলে দোকানদারের dashboard-এ pending mail-এর পাশে **Last error** কারণ দেখা যাবে, আর **Send pending emails now** button চাপলে আবার পাঠানোর চেষ্টা হবে।
+App Password-এর ফাঁকা জায়গা নিজে নিজে মুছে যাবে। Mail না গেলে শুধু dashboardটা খোলো — আটকে থাকা mail নিজে আবার যাবে, আর কারণটা pending card-এর Details-এ **Last error**-এ দেখা যাবে।

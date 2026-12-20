@@ -18,3 +18,6 @@ services:
       # email on Render free (SMTP blocked): BREVO_API_KEY from brevo.com.
       # SMTP fallback vars: EMAIL_HOST, EMAIL_PORT, EMAIL_USE_TLS,
       # EMAIL_HOST_USER, EMAIL_HOST_PASSWORD (Gmail App Password)
+      # AI Assistant (optional, free chain Gemini -> Groq ->
+      # OpenRouter -> Mistral; bot answers from live data without):
+      # GEMINI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY, MISTRAL_API_KEY
